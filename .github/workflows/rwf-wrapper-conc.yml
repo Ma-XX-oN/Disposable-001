@@ -1,0 +1,33 @@
+name: rwf-wrapper-conc
+
+# Test of RWF's remote-command write-back from CI, with one run per source
+# branch at a time (concurrency group, never cancelling).
+on:
+  push:
+    branches: ['CMDW-*']
+    paths: ['.rwf/ci/rwf']
+
+permissions:
+  contents: write
+
+jobs:
+  key:
+    runs-on: ubuntu-latest
+    outputs:
+      key: ${{ steps.k.outputs.key }}
+    steps:
+      - id: k
+        run: |
+          ref="${GITHUB_REF_NAME}"
+          echo "key=${ref#*-*-}" >> "$GITHUB_OUTPUT"
+  wrap:
+    needs: key
+    runs-on: ubuntu-latest
+    concurrency:
+      group: rwf-merge-${{ needs.key.outputs.key }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: bash .github/rwf-wrapper-test.sh
