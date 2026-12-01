@@ -1,0 +1,31 @@
+name: rwf-group-test
+
+# Test: can a job's concurrency group be named from the CMD commit's message
+# (a push) or from an input (the timeout's dispatch), with no extra job?
+on:
+  push:
+    branches: ['CMD-*']
+    paths: ['.rwf/ci/rwf']
+  workflow_dispatch:
+    inputs:
+      parent:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  cmd:
+    runs-on: ubuntu-latest
+    concurrency:
+      group: rwf-merge-${{ github.event.head_commit.message || inputs.parent }}
+      cancel-in-progress: false
+    steps:
+      - env:
+          MSG: ${{ toJSON(github.event.head_commit.message) }}
+          INP: ${{ inputs.parent }}
+        run: |
+          echo "RWFTEST msg=$MSG input=$INP ref=$GITHUB_REF_NAME event=$GITHUB_EVENT_NAME start=$(date -u +%H:%M:%S)"
+          sleep 45
+          echo "RWFTEST end=$(date -u +%H:%M:%S)"
