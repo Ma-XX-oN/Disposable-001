@@ -1,0 +1,38 @@
+name: rwf-dispatch-test
+
+# Test: can a run start a fresh run of itself with workflow_dispatch using
+# only GITHUB_TOKEN, and can that run's timeout-minutes come from an input?
+on:
+  workflow_dispatch:
+    inputs:
+      minutes:
+        required: true
+        type: string
+      depth:
+        required: true
+        type: string
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ fromJSON(inputs.minutes) }}
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          MINUTES: ${{ inputs.minutes }}
+          DEPTH: ${{ inputs.depth }}
+        run: |
+          echo "RWFTEST depth=$DEPTH minutes=$MINUTES actor=$GITHUB_ACTOR triggering=$GITHUB_TRIGGERING_ACTOR start=$(date -u +%H:%M:%S)"
+          if [ "$DEPTH" = 0 ]; then
+            gh workflow run rwf-dispatch-test.yml -R "$GITHUB_REPOSITORY" --ref main -f minutes=1 -f depth=1 \
+              && echo "RWFTEST dispatched minutes=1" || echo "RWFTEST dispatch-FAILED minutes=1"
+            gh workflow run rwf-dispatch-test.yml -R "$GITHUB_REPOSITORY" --ref main -f minutes=3 -f depth=1 \
+              && echo "RWFTEST dispatched minutes=3" || echo "RWFTEST dispatch-FAILED minutes=3"
+          else
+            sleep 120
+            echo "RWFTEST end=$(date -u +%H:%M:%S)"
+          fi
