@@ -1,0 +1,32 @@
+name: rwf-timeout-probe
+
+# Test: can a job find its own time limit (timeout-minutes: 17) and its start
+# time from inside its VM?
+on:
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 17
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          JOB_CTX: ${{ toJSON(job) }}
+          RUNNER_CTX: ${{ toJSON(runner) }}
+          STRATEGY_CTX: ${{ toJSON(strategy) }}
+        run: |
+          echo "RWFTEST step-start=$(date -u +%H:%M:%S)"
+          echo "--- env lines mentioning 17 or timeout:"
+          env | grep -v '^GH_TOKEN=' | grep -i -E '(^|[^0-9])17([^0-9]|$)|timeout' | sed 's/^/RWFTEST env: /'
+          echo "--- contexts:"
+          printf '%s\n' "$JOB_CTX" "$RUNNER_CTX" "$STRATEGY_CTX" | tr -d '\n' | sed 's/^/RWFTEST ctx: /'; echo
+          echo "--- event payload mentioning timeout:"
+          grep -i -c timeout "$GITHUB_EVENT_PATH" | sed 's/^/RWFTEST event-timeout-matches: /'
+          echo "--- jobs API:"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs" \
+            --jq '.jobs[] | "RWFTEST api: name=\(.name) started_at=\(.started_at) keys=\(keys | join(","))"'
