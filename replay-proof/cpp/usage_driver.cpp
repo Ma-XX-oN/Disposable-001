@@ -243,7 +243,12 @@ int main() {
     std::string failures;
     for (const auto& t : targets) {
       GumReplaceReturn r = gum_interceptor_replace(interceptor, t.address, t.hook, t.original, nullptr);
-      if (r != GUM_REPLACE_OK) failures += std::string(t.name) + ": " + replace_text(r) + "; ";
+      // One Itanium constructor variant can be a bare branch to the other;
+      // frida-gum follows it to the variant already hooked.
+      bool alias = r == GUM_REPLACE_ALREADY_REPLACED && t.hook != reinterpret_cast<gpointer>(hook_set) &&
+                   t.hook != reinterpret_cast<gpointer>(hook_get);
+      if (alias) std::fprintf(stderr, "%s at %p resolves to an already hooked constructor\n", t.name, t.address);
+      else if (r != GUM_REPLACE_OK) failures += std::string(t.name) + ": " + replace_text(r) + "; ";
     }
     gum_interceptor_end_transaction(interceptor);
     if (!failures.empty()) return error("hook_install_failed", failures);
