@@ -1,0 +1,41 @@
+name: Replay proof (Stack on FixedArray)
+on:
+  push:
+    branches:
+      - experiment/replay-proof-*
+    paths:
+      - .github/workflows/replay-proof.yml
+      - replay-proof/**
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest, macos-15]
+        lang: [python, js, cpp]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@v4
+        if: matrix.lang == 'js'
+        with:
+          node-version: '22'
+      - name: Run the proof's cases
+        shell: bash
+        run: python replay-proof/run_cases.py ${{ matrix.lang }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: replay-proof-${{ matrix.lang }}-${{ matrix.os }}
+          path: replay-proof/results-*.json
+          retention-days: 7
+          if-no-files-found: warn

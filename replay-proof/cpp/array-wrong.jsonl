@@ -1,0 +1,7 @@
+{"usage":{"build":"python build.py usage","run":"python run.py usage"},"implementation":{"build":"python build.py implementation","run":"python run.py implementation"}}
+{"obj":"FixedArray","fn":"__init__","pargs":[10],"ctor":{"var":"a"}}
+{"obj":{"var":"a"},"fn":"set","pargs":[0,4]}
+{"obj":{"var":"a"},"fn":"set","pargs":[1,5]}
+{"obj":{"var":"a"},"fn":"get","pargs":[1],"result":5}
+{"obj":{"var":"a"},"fn":"get","pargs":[1],"result":5}
+{"obj":{"var":"a"},"fn":"get","pargs":[0],"result":3}

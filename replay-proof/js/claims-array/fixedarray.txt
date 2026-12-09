@@ -1,0 +1,3 @@
+FixedArray.__init__
+FixedArray.set
+FixedArray.get
