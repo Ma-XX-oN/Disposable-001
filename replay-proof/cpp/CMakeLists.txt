@@ -32,6 +32,9 @@ else()
   target_link_libraries(usage PRIVATE ${FRIDA_DEVKIT}/libfrida-gum.a)
   if(APPLE)
     target_link_libraries(usage PRIVATE resolv m dl)
+    # macOS keeps debug info in the object files; collect it into usage.dSYM
+    # so file and line can be found.
+    add_custom_command(TARGET usage POST_BUILD COMMAND dsymutil $<TARGET_FILE:usage>)
   else()
     target_link_libraries(usage PRIVATE m resolv atomic dl rt pthread)
   endif()

@@ -136,6 +136,26 @@ std::vector<gpointer> find_constructors(std::string& names) {
     }
     g_array_free(hits, TRUE);
   }
+  if (found.empty()) {
+    // Debug-symbol lookup can be unavailable (on macOS it goes through Apple's
+    // CoreSymbolication); the module's own symbol table always has the
+    // constructors under their mangled names (C1 = complete, C2 = base).
+    struct Seen { std::set<gpointer>* found; std::string* names; };
+    Seen seen{&found, &names};
+    gum_module_enumerate_symbols(
+        gum_process_get_main_module(),
+        [](const GumSymbolDetails* d, gpointer data) -> gboolean {
+          auto* s = static_cast<Seen*>(data);
+          std::string name = d->name ? d->name : "";
+          if (name.find("FixedArrayC1E") != std::string::npos ||
+              name.find("FixedArrayC2E") != std::string::npos) {
+            if (s->found->insert(GSIZE_TO_POINTER(d->address)).second)
+              *s->names += std::string(s->names->empty() ? "" : ", ") + name + " (symbol table)";
+          }
+          return TRUE;
+        },
+        &seen);
+  }
   return std::vector<gpointer>(found.begin(), found.end());
 }
 
