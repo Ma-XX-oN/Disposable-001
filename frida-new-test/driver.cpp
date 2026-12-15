@@ -167,7 +167,7 @@ void consider(const std::string& name, gpointer address, bool in_library) {
   if (in_library) {
     GumAddress a = GUM_ADDRESS(address);
     if (a < mod_lo || a >= mod_hi) return;
-    module_syms.push_back({name, address});
+    if (!name.empty()) module_syms.push_back({name, address});
   }
   RoleInfo ri = role_of(name);
   if (ri.role == NONE || (!in_library && (ri.role == CTOR || ri.role == GET))) return;
@@ -541,10 +541,27 @@ void on_ctor(int k, void* self) {
   recording = true;
 }
 
+// Constructions in progress on this thread.  A hooked constructor called by a
+// hooked constructor of the same type on the same object is the
+// complete-object constructor (C1) calling the base-object one (C2), as
+// Clang does on macOS: one construction, reported once.
+thread_local void* constructing[16];
+thread_local const char* constructing_type[16];
+thread_local int depth = 0;
+
 template <int K>
 void* hook_ctor(void* self, int n) {
-  on_ctor(K, self);
-  return orig_ctor[K](self, n);
+  bool nested = depth > 0 && depth <= 16 && constructing[depth - 1] == self &&
+                std::strcmp(constructing_type[depth - 1], slot_type[K]) == 0;
+  if (!nested) on_ctor(K, self);
+  if (depth < 16) {
+    constructing[depth] = self;
+    constructing_type[depth] = slot_type[K];
+  }
+  ++depth;
+  void* result = orig_ctor[K](self, n);
+  --depth;
+  return result;
 }
 
 template <int... K>
