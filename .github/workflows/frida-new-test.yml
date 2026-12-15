@@ -1,0 +1,34 @@
+name: frida-gum, new T(...) or T(...)?
+on:
+  push:
+    branches:
+      - experiment/frida-new-*
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            compilers: "gcc:g++ clang:clang++"
+          - os: macos-15
+            compilers: "clang:clang++ gcc:g++-14"
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and run
+        shell: bash
+        run: bash frida-new-test/build_posix.sh "${{ matrix.compilers }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: frida-new-${{ matrix.os }}
+          path: frida-new-test/run-*.log
+          retention-days: 7
+          if-no-files-found: warn
