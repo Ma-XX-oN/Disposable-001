@@ -1,0 +1,10 @@
+{"surface": {"run": ["python", "-m", "replay", "--surface", "client.py"]}, "implementation": {"run": ["python", "-m", "replay", "--implementation", "client.py"]}, "init": {"file": "init_proof.py", "setup": "setup()", "teardown": "teardown()"}}
+{"fn": "Pool.__init__", "pargs": [2], "ctor": {"set": "p"}}
+{"fn": "Client.__init__", "pargs": [{"get": "p"}], "ctor": {"set": "cl"}}
+{"obj": {"get": "cl"}, "fn": "Client.connect", "result": "", "calls": [{"obj": {"get": "p"}, "fn": "Pool.take", "result": {"set": "cl.conn", "check": [{"obj": {"get": "cl.conn"}, "fn": "Connection.is_open", "result": true}]}}]}
+{"obj": {"get": "cl"}, "fn": "Client.say", "pargs": ["hi"], "result": 2, "calls": [{"obj": {"get": "cl.conn"}, "fn": "Connection.send", "pargs": ["hi"], "result": 2}]}
+{"obj": {"get": "cl"}, "fn": "Client.attach", "calls": [{"obj": {"get": "p"}, "fn": "Pool.current", "result": {"copy": "cl.conn", "check": [{"obj": {"get": "cl.conn"}, "fn": "Connection.name", "result": "shared"}]}}]}
+{"obj": {"get": "cl"}, "fn": "Client.say", "pargs": ["hey"], "result": 3, "calls": [{"obj": {"get": "cl.conn"}, "fn": "Connection.send", "pargs": ["hey"], "result": 3}]}
+{"obj": {"get": "cl"}, "fn": "Client.once", "pargs": ["yo"], "result": 2, "calls": [{"obj": {"get": "p"}, "fn": "Pool.take", "result": {"set": "x"}}, {"obj": {"get": "x"}, "fn": "Connection.send", "pargs": ["yo"], "result": 2}]}
+{"obj": {"get": "cl"}, "fn": "Client.connect", "result": "pool is empty", "calls": [{"obj": {"get": "p"}, "fn": "Pool.take", "exception": "PoolEmpty", "msg": "pool is empty"}]}
+{"obj": {"get": "cl"}, "fn": "Client.say", "pargs": ["ok"], "result": 2, "calls": [{"obj": {"get": "cl.conn"}, "fn": "Connection.send", "pargs": ["ok"], "result": 2}]}

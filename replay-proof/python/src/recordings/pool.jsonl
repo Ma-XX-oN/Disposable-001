@@ -1,0 +1,5 @@
+{"surface": {"run": ["python", "-m", "replay", "--surface", "pool.py"]}, "implementation": {"run": ["python", "-m", "replay", "--implementation", "pool.py"]}, "init": {"file": "init_proof.py", "setup": "setup()", "teardown": "teardown()"}}
+{"fn": "Pool.__init__", "pargs": [1], "ctor": {"set": "p"}}
+{"obj": {"get": "p"}, "fn": "Pool.take", "result": {"set": "c", "check": [{"obj": {"get": "c"}, "fn": "Connection.is_open", "result": true}]}}
+{"obj": {"get": "c"}, "fn": "Connection.send", "pargs": ["hi"], "result": 2}
+{"obj": {"get": "p"}, "fn": "Pool.take", "exception": "PoolEmpty", "msg": "pool is empty"}

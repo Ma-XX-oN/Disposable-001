@@ -1,0 +1,4 @@
+{"surface": {"build": ["python", "build.py", "surface", "client.h"], "run": ["python", "run.py", "surface"]}, "implementation": {"build": ["python", "build.py", "implementation", "client.h"], "run": ["python", "run.py", "implementation"]}, "init": {"file": "init_proof.h", "setup": "proof_setup()", "teardown": "proof_teardown()"}, "symbol-table": {"Pool": "Pool::Pool(int)", "Client": "Client::Client(Pool&)", "Connection": "Connection::Connection()", "Ticket": "Ticket::Ticket()", "connect": "Client::connect()", "take": "Pool::take()"}}
+{"fn": "Pool", "pargs": [2], "ctor": {"set": "p"}}
+{"fn": "Client", "pargs": [{"get": "p"}], "ctor": {"set": "cl"}, "calls": [{"fn": "Connection", "ctor": {"set": "cl.conn_"}}, {"fn": "Ticket", "ctor": {"set": "cl.ticket_"}}]}
+{"obj": {"get": "cl"}, "fn": "connect", "result": "", "calls": [{"obj": {"get": "p"}, "fn": "take", "result": {"set": "cl.conn_"}}]}

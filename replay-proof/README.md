@@ -1,4 +1,4 @@
-# Replay proof: the current design, stage 1
+# Replay proof: the current design, stages 1 and 2
 
 A throwaway experiment for RepoWorkflow's
 [REPLAY.md](https://github.com/Ma-XX-oN/RepoWorkflow/blob/fix-csv-ticket-state/REPLAY.md):
@@ -15,6 +15,18 @@ Stage 1 covers a Stack on an Array, REPLAY.md's own example:
   the end check, `init`, and `symbol-table` (C++);
 - a C++ header generated from the recording (`cpp/replay/replay_gen.py`);
 - the controller protocol (`controller.py`) and failure reports.
+
+Stage 2 covers a Client on a Pool of Connections, from REPLAY.md's examples:
+
+- returned objects: bound with `set`, or copied or moved into a name, which
+  C++ confirms through the copy and move assignment operators it hooks, and
+  Python by the copy not being the returned object;
+- `check` calls and when they run, and a failing check's index;
+- played-back objects: `object.__new__` in Python; in C++ a real
+  constructor, the default one or the one `value` names, returned by value or
+  by reference;
+- expected exceptions, real and played back, and a trivially copyable type
+  (C++'s Ticket), which is moved with no call to hook.
 
 Each case lays one code state (`<lang>/stages/<state>/`) over the code under
 test (`<lang>/src/`) in a fresh working copy and runs one recording in one
@@ -45,5 +57,17 @@ view:
 | 21 | written | stack-bad-teardown | surface | ERROR `teardown_failed` |
 | 22 | written | stack-malformed | surface | ERROR `invalid_recording` |
 | 23 | init-broken | stack | surface | INCOMPLETE, reason `init_parse_failed` (Python) or `init_build_failed` (C++) |
+| 24 | written | pool | surface | PASS, one check run |
+| 25 | check-fails | pool | surface | FAIL `result_mismatch`, interaction 2, check 1 |
+| 26 | empty-wrong | pool | surface | FAIL `exception_mismatch`, interaction 4 |
+| 27 | never-empty | pool | surface | FAIL `missing_exception`, interaction 4 |
+| 28 | written | client | surface | PASS |
+| 29 | written | client | implementation | PASS, every call real; copies and moves confirmed, checks run |
+| 30 | pool-skeleton | client | implementation | PASS, the Pool's and Connection's calls played back, an exception too |
+| 31 | pool-skeleton | client | surface | FAIL `not_implemented`, `actual.fn` the Pool's take |
+| 32 | attach-wrong | client | implementation | FAIL `copy_mismatch`, interaction 5, call 1 |
+| 33 | empty-wrong | client | implementation | FAIL `exception_mismatch`, interaction 8, call 1 |
+| 34 | never-empty | client | implementation | FAIL `missing_exception`, interaction 8, call 1 |
+| 35 | written | client-move (Python), client-set (C++) | implementation | ERROR `invalid_recording`: a move in Python; `set` on a by-value result in `calls`, not handled yet |
 
 Run one language: `python run_cases.py <python|cpp>`.

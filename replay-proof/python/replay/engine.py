@@ -10,13 +10,21 @@ Runs one recording in one view:
   which checks its receiver, arguments and order, calls the real function,
   and plays the call back when it raises the not-implemented signal.
 
+Returned objects are bound with `set` or copied with `copy`, and checked by
+`check` calls on the object (REPLAY.md "Returned objects"); a played-back
+call returns an object made with object.__new__, or raises an exception made
+as REPLAY.md "Played-back exceptions" says.
+
 The first failure ends the run.  The result follows REPLAY.md's result
-protocol; `played_back` and `real_calls` are extra diagnostics.
+protocol; `played_back`, `real_calls`, `confirmed`, `checks_run` and
+`checks_skipped` are extra diagnostics.
 """
 
+import builtins
 import json
 import os
 import sys
+import typing
 
 from replay import NotImplemented as ReplayNotImplemented
 
@@ -32,8 +40,11 @@ class Stop(BaseException):
   """
 
 
-class RecordingError(Exception):
-  """The recording is invalid, or names something the code doesn't have: ERROR."""
+class RecordingError(BaseException):
+  """The recording is invalid, or names something the code doesn't have: ERROR.
+
+  A BaseException too, since it can be raised while the code under test runs.
+  """
 
 
 def load_recording(path):
@@ -54,6 +65,15 @@ def load_recording(path):
 def is_call(form):
   """Whether a result form is a result written as a call."""
   return isinstance(form, dict) and 'fn' in form
+
+
+def uses_move(value):
+  """Whether a recording value declares a move anywhere."""
+  if isinstance(value, dict):
+    return 'move' in value or any(uses_move(v) for v in value.values())
+  if isinstance(value, list):
+    return any(uses_move(v) for v in value)
+  return False
 
 
 def same_value(expected, actual):
@@ -108,19 +128,28 @@ class Engine:
     if view not in ('surface', 'implementation'):
       raise RecordingError(f'unknown view {view!r}')
     self.config, self.records = load_recording(recording_path)
+    for number, rec in enumerate(self.records, 2):
+      if uses_move(rec):
+        raise RecordingError(f'recording line {number}: "move" needs a language with a standard way '
+                             'to move objects, and Python has none')
     self.view = view
     self.names = {}           # plain and dotted names -> bound object or value
     self.failure = None
     self.verified = 0
     self.played_back = 0
     self.real_calls = 0
+    self.confirmed = 0        # copies confirmed
+    self.checks_run = 0
+    self.checks_skipped = 0   # check calls that raised the not-implemented signal
     self.depth = 0            # > 0 while an intercepted function's own code runs
+    self.internal = False     # True while Replay itself calls the code (check calls)
     self.top = None           # index of the running top-level record
     self.expected = []        # its calls, then a result written as a call
     self.cursor = 0           # next entry of self.expected
     self.result_call = None   # index in self.expected of the result written as a call
     self.result_value = MISSING
-    self.members = []         # dotted names a constructor bound in this record
+    self.members = []         # dotted names bound in this record, checked when it ends
+    self.copies = []          # (dotted name, source, call label) copied in this record
     self.classes = {}         # class name -> class, from the code under test
 
   # -- set-up -----------------------------------------------------------------
@@ -163,24 +192,43 @@ class Engine:
       raise RecordingError(f'{fid} is not a function in the code under test')
     return cls, attr
 
+  def class_named(self, name):
+    """A class of the code under test, or a built-in one; ERROR if unknown."""
+    cls = self.classes.get(name) or getattr(builtins, name, None)
+    if not isinstance(cls, type):
+      raise RecordingError(f'{name} is not a class in the code under test')
+    return cls
+
   def check_names(self):
-    """Every function a record names must exist: ERROR otherwise."""
+    """Every function and class a record names must exist: ERROR otherwise."""
+    def check_entry(entry):
+      self.resolve(entry['fn'])
+      result = entry.get('result')
+      if is_call(result):
+        check_entry(result)
+      if isinstance(result, dict):
+        for chk in result.get('check', []):
+          self.resolve(chk['fn'])
+        if 'type' in result:
+          self.class_named(result['type'])
+      if 'exception' in entry:
+        self.exception_class(entry['exception'])
+      for call in entry.get('calls', []):
+        check_entry(call)
     for rec in self.records:
-      self.resolve(rec['fn'])
-      for entry in rec.get('calls', []):
-        self.resolve(entry['fn'])
-      if is_call(rec.get('result')):
-        self.resolve(rec['result']['fn'])
+      check_entry(rec)
 
   # -- failures and results -----------------------------------------------------
 
-  def fail(self, reason, message, call=None, expected=None, actual=None, frames=None):
+  def fail(self, reason, message, call=None, expected=None, actual=None, frames=None, check=None):
     """Record the first failure and unwind the code under test."""
     failure = {'reason': reason, 'message': message}
     if self.top is not None:
       failure['interaction'] = self.top + 1
     if call is not None:
       failure['call'] = call
+    if check is not None:
+      failure['check'] = check
     if expected is not None:
       failure['expected'] = expected
     if actual is not None:
@@ -193,7 +241,9 @@ class Engine:
     out = {'status': 'PASS' if self.failure is None else 'FAIL',
            'verified': self.verified,
            'expected_interactions': self.expected_interactions(),
-           'played_back': self.played_back, 'real_calls': self.real_calls}
+           'played_back': self.played_back, 'real_calls': self.real_calls,
+           'confirmed': self.confirmed, 'checks_run': self.checks_run,
+           'checks_skipped': self.checks_skipped}
     if self.failure is not None:
       out.update(self.failure)
     return out
@@ -201,9 +251,21 @@ class Engine:
   # -- names and values ---------------------------------------------------------
 
   def get(self, name):
+    """What a name refers to. A dotted name reads the member as it is now."""
+    owner, dot, member = name.partition('.')
+    if dot and owner in self.names:
+      held = getattr(self.names[owner], member, MISSING)
+      if held is not MISSING:
+        return held
     if name not in self.names:
       raise RecordingError(f'{name} is used before it is bound')
     return self.names[name]
+
+  def bind(self, name, value, how='the call returned'):
+    """Bind a name; a dotted one is checked when the record ends."""
+    self.names[name] = value
+    if '.' in name:
+      self.members.append((name, how))
 
   def argument(self, form):
     """The value the harness passes for an in argument."""
@@ -219,43 +281,135 @@ class Engine:
           else same_value(want, actual)
     return same_value(form, actual)
 
-  def check_result(self, form, actual, call):
-    """Check a returned value against a result form, binding any `set` name."""
+  def check_result(self, form, actual, call, check=None):
+    """Check what a real call returned against its result form; bind, copy, check."""
     if form is MISSING:
       return
+    got = {'result': jsonable(actual)}
     if isinstance(form, dict) and 'get' in form:
       if not self.matches(form, actual):
         self.fail('result_mismatch', f'expected the value bound to {form["get"]}, '
-                  f'got {jsonable(actual)!r}', call, form, {'result': jsonable(actual)})
+                  f'got {jsonable(actual)!r}', call, form, got, check=check)
       return
-    if isinstance(form, dict) and 'set' in form:
+    if isinstance(form, dict) and ('set' in form or 'copy' in form):
       if 'expected' in form and not same_value(form['expected'], actual):
-        self.fail('result_mismatch', f'expected {form["expected"]!r}, got '
-                  f'{jsonable(actual)!r}', call, form, {'result': jsonable(actual)})
-      self.names[form['set']] = actual
+        self.fail('result_mismatch', f'expected {form["expected"]!r}, got {jsonable(actual)!r}',
+                  call, form, got, check=check)
+      if 'type' in form and type(actual) is not self.class_named(form['type']):
+        self.fail('result_mismatch', f'expected a {form["type"]}, got a {type(actual).__name__}',
+                  call, form, got, check=check)
+      if 'set' in form:
+        self.bind(form['set'], actual)
+      else:
+        self.copied(form['copy'], actual, call)
+      self.run_checks(form, actual, call)
       return
     if not same_value(form, actual):
       self.fail('result_mismatch', f'expected {form!r}, got {jsonable(actual)!r}',
-                call, form, {'result': jsonable(actual)})
+                call, form, got, check=check)
 
-  def played_back_value(self, form):
+  def copied(self, name, source, call):
+    """Note a copy, which is checked when the record ends (REPLAY.md "Names")."""
+    if '.' not in name:
+      raise RecordingError(f'{name}: a Python copy needs a dotted name, which Replay can read back')
+    self.copies.append((name, source, call))
+
+  def run_checks(self, form, subject, call):
+    """A real result's `check` calls, on the object it returned (REPLAY.md "Returned objects").
+
+    In Python the returned object is the named one (`set`), or the one the
+    code copies afterwards (`copy`), so calls on the name go to it.
+    """
+    name = form.get('set', form.get('copy'))
+    for k, chk in enumerate(form.get('check', []), 1):
+      obj_name = chk.get('obj', {}).get('get')
+      target = subject if obj_name == name else self.get(obj_name)
+      _, attr = self.resolve(chk['fn'])
+      args = [self.argument(a) for a in chk.get('pargs', [])]
+      kwargs = {key: self.argument(v) for key, v in chk.get('nargs', {}).items()}
+      self.internal = True
+      try:
+        got = getattr(target, attr)(*args, **kwargs)
+      except ReplayNotImplemented:
+        self.checks_skipped += 1
+        continue
+      except Exception as e:  # pylint: disable=broad-except
+        self.internal = False
+        self.fail('unexpected_exception', f'check {k}: {chk["fn"]} raised {type(e).__name__}: {e}',
+                  call, chk, {'exception': type(e).__name__}, check=k)
+      finally:
+        self.internal = False
+      self.checks_run += 1
+      self.check_result(chk.get('result', MISSING), got, call, check=k)
+
+  def return_class(self, original):
+    """The class a function's return annotation names, or None."""
+    try:
+      hint = typing.get_type_hints(original).get('return')
+    except Exception:  # pylint: disable=broad-except
+      return None
+    return hint if isinstance(hint, type) else None
+
+  def played_back_value(self, form, original, call):
     """What a played-back call returns for its result form."""
     if form is MISSING:
       return None
     if isinstance(form, dict) and 'get' in form:
       return self.get(form['get'])
-    if isinstance(form, dict) and 'set' in form:
-      value = form.get('expected')
-      self.names[form['set']] = value
+    if isinstance(form, dict) and ('set' in form or 'copy' in form):
+      if 'expected' in form:
+        value = form['expected']
+      else:
+        cls = self.class_named(form['type']) if 'type' in form else self.return_class(original)
+        if cls is None:
+          raise RecordingError(f'{original.__qualname__}: a played-back object needs a "type", '
+                               'since the function has no return annotation')
+        value = object.__new__(cls)  # no particular state: REPLAY.md "Returned objects"
+      if 'set' in form:
+        self.bind(form['set'], value)
+      else:
+        self.copied(form['copy'], value, call)
       return value
     return form
+
+  # -- exceptions -----------------------------------------------------------------
+
+  def exception_class(self, form):
+    """The class an `exception` names: a type, or a constructor call's class."""
+    name = form['fn'].rpartition('.')[0] if isinstance(form, dict) else form
+    cls = self.class_named(name)
+    if not issubclass(cls, BaseException):
+      raise RecordingError(f'{name} is not an exception class')
+    return cls
+
+  def check_exception(self, rec, exc, call):
+    """A real call raised: is it the expected exception, exactly?"""
+    cls = self.exception_class(rec['exception'])
+    actual = {'exception': type(exc).__name__, 'msg': str(exc)}
+    if type(exc) is not cls:
+      self.fail('exception_mismatch', f'expected {cls.__name__}, got {type(exc).__name__}: {exc}',
+                call, {'exception': rec['exception']}, actual)
+    if 'msg' in rec and str(exc) != rec['msg']:
+      self.fail('exception_mismatch', f'expected the message {rec["msg"]!r}, got {str(exc)!r}',
+                call, {'exception': rec['exception'], 'msg': rec['msg']}, actual)
+
+  def played_back_exception(self, rec):
+    """The exception a played-back call raises (REPLAY.md "Played-back exceptions")."""
+    form = rec['exception']
+    cls = self.exception_class(form)
+    if isinstance(form, dict):  # a constructor call: the real constructor
+      return cls(*[self.argument(a) for a in form.get('pargs', [])],
+                 **{k: self.argument(v) for k, v in form.get('nargs', {}).items()})
+    if 'msg' in rec:
+      return BaseException.__new__(cls, rec['msg'])
+    return BaseException.__new__(cls)
 
   # -- the implementation view's interception -----------------------------------
 
   def intercept(self, fid, original, obj, args, kwargs):
     """One call into a function the recording names in `calls`."""
-    if self.depth > 0 or self.top is None:
-      return original(obj, *args, **kwargs)   # an API's inside, or init's calls
+    if self.depth > 0 or self.top is None or self.internal:
+      return original(obj, *args, **kwargs)   # an API's inside, init's calls, or a check
     index = self.cursor
     label = 'result' if index == self.result_call else index + 1
     actual = {'fn': fid, 'pargs': [jsonable(a) for a in args]}
@@ -285,23 +439,31 @@ class Engine:
                   'signal', label, exp, actual)
       self.played_back += 1
       self.verified += 1
-      value = self.played_back_value(exp.get('result', MISSING))
+      if 'exception' in exp:
+        raise self.played_back_exception(exp) from None
+      value = self.played_back_value(exp.get('result', MISSING), original, label)
       if index == self.result_call:
         self.result_value = value
       return value
-    except Stop:
+    except (Stop, RecordingError):
       self.depth -= 1
       raise
     except Exception as e:  # pylint: disable=broad-except
       self.depth -= 1
-      self.fail('unexpected_exception', f'{fid} raised {type(e).__name__}: {e}', label,
-                exp, dict(actual, exception=type(e).__name__))
+      if 'exception' not in exp:
+        self.fail('unexpected_exception', f'{fid} raised {type(e).__name__}: {e}', label,
+                  exp, dict(actual, exception=type(e).__name__))
+      self.check_exception(exp, e, label)
+      self.real_calls += 1
+      self.verified += 1
+      raise
     self.depth -= 1
     self.real_calls += 1
+    if 'exception' in exp:
+      self.fail('missing_exception', f'{fid} returned {jsonable(result)!r} instead of raising',
+                label, {'exception': exp['exception']}, {'result': jsonable(result)})
     if ctor:
-      self.names[exp['ctor']['set']] = obj
-      if '.' in exp['ctor']['set']:
-        self.members.append(exp['ctor']['set'])
+      self.bind(exp['ctor']['set'], obj, 'its constructor built')
     else:
       self.check_result(exp.get('result', MISSING), result, label)
     if index == self.result_call:
@@ -323,16 +485,18 @@ class Engine:
       self.expected.append(result_form)
     self.cursor = 0
     self.members = []
+    self.copies = []
     cls, attr = self.resolve(rec['fn'])
     args = [self.argument(a) for a in rec.get('pargs', [])]
     kwargs = {k: self.argument(v) for k, v in rec.get('nargs', {}).items()}
+    raised = None
+    actual = None
     try:
       if attr == '__init__':
         obj = cls(*args, **kwargs)
-        actual = None
       else:
         actual = getattr(self.get(rec['obj']['get']), attr)(*args, **kwargs)
-    except Stop:
+    except (Stop, RecordingError):
       raise
     except ReplayNotImplemented as e:
       site = raise_site(e)
@@ -340,16 +504,24 @@ class Engine:
       self.fail('not_implemented', f'{fn} is not implemented', None, None, {'fn': fn},
                 frame_list(site))
     except Exception as e:  # pylint: disable=broad-except
-      self.fail('unexpected_exception', f'{rec["fn"]} raised {type(e).__name__}: {e}',
-                None, rec, {'exception': type(e).__name__})
+      if 'exception' not in rec:
+        self.fail('unexpected_exception', f'{rec["fn"]} raised {type(e).__name__}: {e}',
+                  None, rec, {'exception': type(e).__name__})
+      raised = e
     if self.cursor < len(self.expected):
       missing = self.expected[self.cursor]
       label = 'result' if self.cursor == self.result_call else self.cursor + 1
       self.fail('missing_call', f'{missing["fn"]} was never called', label, missing,
                 None, [])
-    if attr == '__init__':
+    if 'exception' in rec:
+      if raised is None:
+        self.fail('missing_exception', f'{rec["fn"]} returned {jsonable(actual)!r} instead '
+                  'of raising', None, {'exception': rec['exception']},
+                  {'result': jsonable(actual)}, [])
+      self.check_exception(rec, raised, None)
+    elif attr == '__init__':
       self.names[rec['ctor']['set']] = obj
-    if is_call(result_form):
+    elif is_call(result_form):
       if self.implementation():
         if not same_value(self.result_value, actual) and self.result_value is not actual:
           self.fail('result_mismatch', f'{rec["fn"]} returned {jsonable(actual)!r}, not '
@@ -359,14 +531,23 @@ class Engine:
         self.check_result(result_form.get('result', MISSING), actual, None)
     else:
       self.check_result(result_form, actual, None)
-    for name in self.members:
+    for name, how in self.members:
+      owner, _, member = name.partition('.')
+      held = getattr(self.names[owner], member, MISSING) if owner in self.names else MISSING
+      if held is MISSING:
+        raise RecordingError(f'{name}: {owner} has no member {member}')
+      if held is not self.names[name]:
+        self.fail('member_mismatch', f'{name} is not the object {how}',
+                  None, {'member': name}, None, [])
+    for name, source, label in self.copies:
       owner, _, member = name.partition('.')
       held = getattr(self.get(owner), member, MISSING)
       if held is MISSING:
         raise RecordingError(f'{name}: {owner} has no member {member}')
-      if held is not self.names[name]:
-        self.fail('member_mismatch', f'{name} is not the object its constructor built',
-                  None, {'member': name}, None, [])
+      if held is source:
+        self.fail('copy_mismatch', f'{name} is the object the call returned, not a copy of it',
+                  label, {'copy': name}, None, [])
+      self.confirmed += 1
     self.verified += 1
     self.top = None
 

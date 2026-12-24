@@ -128,7 +128,69 @@ FAILURE_CASES = [
    {'status': 'INCOMPLETE', 'reason': Prefix('init_')}, False),
 ]
 
-CASES ={'python': PY_CASES + FAILURE_CASES, 'cpp': CPP_CASES + FAILURE_CASES}
+# Stage 2: a Client on a Pool of Connections: returned objects, check, copy
+# and move, and exceptions, real and played back.
+PY_STAGE2 = [
+  ('24 Pool contract, written', 'written', 'pool', 'surface',
+   {'status': 'PASS', 'verified': 4, 'checks_run': 1}, True),
+  ('25 Pool contract, check fails', 'check-fails', 'pool', 'surface',
+   {'status': 'FAIL', 'reason': 'result_mismatch', 'interaction': 2, 'check': 1}, False),
+  ('26 Pool contract, another message', 'empty-wrong', 'pool', 'surface',
+   {'status': 'FAIL', 'reason': 'exception_mismatch', 'interaction': 4}, False),
+  ('27 Pool contract, no exception', 'never-empty', 'pool', 'surface',
+   {'status': 'FAIL', 'reason': 'missing_exception', 'interaction': 4}, False),
+  ('28 surface, all written', 'written', 'client', 'surface',
+   {'status': 'PASS', 'verified': 9}, True),
+  ('29 implementation, all written', 'written', 'client', 'implementation',
+   {'status': 'PASS', 'verified': 17, 'real_calls': 8, 'played_back': 0, 'confirmed': 1,
+    'checks_run': 2}, True),
+  ('30 implementation, Pool and Connection skeletons', 'pool-skeleton', 'client', 'implementation',
+   {'status': 'PASS', 'verified': 17, 'real_calls': 0, 'played_back': 8, 'confirmed': 1,
+    'checks_run': 0}, True),
+  ('31 surface, Pool and Connection skeletons', 'pool-skeleton', 'client', 'surface',
+   {'status': 'FAIL', 'reason': 'not_implemented', 'interaction': 3, 'actual.fn': 'Pool.take'},
+   False),
+  ('32 implementation, attach shares instead of copying', 'attach-wrong', 'client', 'implementation',
+   {'status': 'FAIL', 'reason': 'copy_mismatch', 'interaction': 5, 'call': 1}, False),
+  ('33 implementation, another message', 'empty-wrong', 'client', 'implementation',
+   {'status': 'FAIL', 'reason': 'exception_mismatch', 'interaction': 8, 'call': 1}, False),
+  ('34 implementation, no exception', 'never-empty', 'client', 'implementation',
+   {'status': 'FAIL', 'reason': 'missing_exception', 'interaction': 8, 'call': 1}, False),
+  ('35 implementation, a move in Python', 'written', 'client-move', 'implementation',
+   {'status': 'ERROR', 'reason': 'invalid_recording'}, False),
+]
+
+CPP_STAGE2 = [
+  ('24 Pool contract, written', 'written', 'pool', 'surface',
+   {'status': 'PASS', 'verified': 4, 'checks_run': 1}, True),
+  ('25 Pool contract, check fails', 'check-fails', 'pool', 'surface',
+   {'status': 'FAIL', 'reason': 'result_mismatch', 'interaction': 2, 'check': 1}, False),
+  ('26 Pool contract, another message', 'empty-wrong', 'pool', 'surface',
+   {'status': 'FAIL', 'reason': 'exception_mismatch', 'interaction': 4}, False),
+  ('27 Pool contract, no exception', 'never-empty', 'pool', 'surface',
+   {'status': 'FAIL', 'reason': 'missing_exception', 'interaction': 4}, False),
+  ('28 surface, all written', 'written', 'client', 'surface',
+   {'status': 'PASS', 'verified': 10}, True),
+  ('29 implementation, all written', 'written', 'client', 'implementation',
+   {'status': 'PASS', 'verified': 23, 'real_calls': 13, 'played_back': 0, 'confirmed': 3,
+    'checks_run': 3}, True),
+  ('30 implementation, Pool and Connection skeletons', 'pool-skeleton', 'client', 'implementation',
+   {'status': 'PASS', 'verified': 23, 'real_calls': 4, 'played_back': 9, 'confirmed': 3,
+    'checks_run': 0}, True),
+  ('31 surface, Pool and Connection skeletons', 'pool-skeleton', 'client', 'surface',
+   {'status': 'FAIL', 'reason': 'not_implemented', 'interaction': 3, 'actual.fn': 'Pool::take()'},
+   False),
+  ('32 implementation, attach moves instead of copying', 'attach-wrong', 'client', 'implementation',
+   {'status': 'FAIL', 'reason': 'copy_mismatch', 'interaction': 5, 'call': 1}, False),
+  ('33 implementation, another message', 'empty-wrong', 'client', 'implementation',
+   {'status': 'FAIL', 'reason': 'exception_mismatch', 'interaction': 8, 'call': 1}, False),
+  ('34 implementation, no exception', 'never-empty', 'client', 'implementation',
+   {'status': 'FAIL', 'reason': 'missing_exception', 'interaction': 8, 'call': 1}, False),
+  ('35 implementation, set on a by-value result in calls', 'written', 'client-set', 'implementation',
+   {'status': 'ERROR', 'reason': 'invalid_recording'}, False),
+]
+
+CASES = {'python': PY_CASES + FAILURE_CASES + PY_STAGE2, 'cpp': CPP_CASES + FAILURE_CASES + CPP_STAGE2}
 
 
 def field(result, path):

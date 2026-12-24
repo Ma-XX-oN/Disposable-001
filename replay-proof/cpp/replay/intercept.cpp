@@ -71,10 +71,15 @@ std::string install_hooks(const SymbolMap& map) {
   gum_init_embedded();
   GumInterceptor* interceptor = gum_interceptor_obtain();
   std::string failures;
+  std::vector<void*> done;  // two functions returning one type share its assignment hooks
   gum_interceptor_begin_transaction(interceptor);
   for (const Entry& e : map.entries) {
     if (!e.hooked) continue;
     if (!e.ctor) {
+      bool seen = false;
+      for (void* t : done) seen = seen || t == e.target;
+      if (seen) continue;
+      done.push_back(e.target);
       GumReplaceReturn r = gum_interceptor_replace(interceptor, e.target, e.replacement, e.original, nullptr);
       if (r != GUM_REPLACE_OK) failures += e.id + ": " + replace_text(r) + "; ";
       continue;
