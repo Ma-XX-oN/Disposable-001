@@ -1,11 +1,21 @@
 // Function names for addresses, in the recording's identifier form, such as
 // "Array::get(int) const": the not-implemented signal's function and the
-// frames of a failure.  Windows reads the executable's PDB through a DbgHelp
-// session of Replay's own; Linux and macOS use dladdr() and the C++ ABI's
-// demangler (the build exports the executable's symbols).
+// frames of a failure.  A function in the generated map is reported by its
+// identifier there, the recording's own spelling; any other by its demangled
+// name.  Windows reads the executable's PDB through a DbgHelp session of
+// Replay's own; Linux and macOS use dladdr() and the C++ ABI's demangler (the
+// build exports the executable's symbols).
+//
+// A demangled name spells library types out, such as
+// std::__cxx11::basic_string<char, ...> for std::string, so a constructor's
+// symbol is found by its parameter types as the compiler spells them: from
+// typeid of a function pointer type with those parameters, decoded by the
+// same demangler.
 
 #include <cstdio>
+#include <map>
 #include <string>
+#include <typeinfo>
 
 #include "replay_internal.h"
 
@@ -25,6 +35,21 @@ namespace {
 
 void replace_all(std::string& s, const std::string& from, const std::string& to) {
   for (size_t p = s.find(from); p != std::string::npos; p = s.find(from, p + to.size())) s.replace(p, from.size(), to);
+}
+
+/** GCC's ABI tags, such as [abi:cxx11] on a function returning std::string: not part of its name in the source. */
+void strip_abi_tags(std::string& s) {
+  for (size_t p = s.find("[abi:"); p != std::string::npos; p = s.find("[abi:", p)) {
+    size_t end = s.find(']', p);
+    if (end == std::string::npos) break;
+    s.erase(p, end - p + 1);
+  }
+}
+
+/** The generated map's functions, by start address. */
+std::map<const void*, std::string>& known() {
+  static std::map<const void*, std::string> functions;
+  return functions;
 }
 
 std::string hex(void* address) {
@@ -87,6 +112,7 @@ std::string demangle(const char* mangled) {
 
 std::string normalize_signature(const std::string& name) {
   std::string s = name;
+  strip_abi_tags(s);
   for (const char* word : {"public: ", "private: ", "protected: ", "virtual ", "static ", "__cdecl ", "__thiscall ",
                            " __ptr64", "__ptr64"})
     replace_all(s, word, "");
@@ -98,6 +124,8 @@ std::string normalize_signature(const std::string& name) {
   return s;
 }
 
+void name_function(const void* start, const std::string& id) { known()[start] = id; }
+
 std::string function_at(void* address) {
 #ifdef _WIN32
   HANDLE h = session();
@@ -108,12 +136,29 @@ std::string function_at(void* address) {
   info->MaxNameLen = 1024;
   DWORD64 displacement = 0;
   if (!SymFromAddr(h, reinterpret_cast<DWORD64>(address), &displacement, info)) return "";
+  auto it = known().find(reinterpret_cast<const void*>(static_cast<ULONG_PTR>(info->Address)));
+  if (it != known().end()) return it->second;
   return normalize_signature(undecorate(info->Name));
 #else
   Dl_info info;
   if (!dladdr(address, &info) || !info.dli_sname) return "";
+  auto it = known().find(info.dli_saddr);
+  if (it != known().end()) return it->second;
   return normalize_signature(demangle(info.dli_sname));
 #endif
+}
+
+std::string constructor_symbol(const std::string& id, const std::type_info& function_pointer) {
+#ifdef _WIN32
+  std::string type = function_pointer.name();  // already readable with MSVC
+#else
+  std::string type = demangle(function_pointer.name());
+#endif
+  size_t open = type.find(")(");  // "void (*)(<parameters>)"
+  std::string params = open == std::string::npos ? "" : type.substr(open + 2);
+  if (!params.empty() && params.back() == ')') params.pop_back();
+  if (params == "void") params = "";
+  return normalize_signature(id.substr(0, id.find('(')) + "(" + params + ")");
 }
 
 Json frame_at(void* address) {

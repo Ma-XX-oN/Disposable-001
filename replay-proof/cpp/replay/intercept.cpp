@@ -84,12 +84,14 @@ std::string install_hooks(const SymbolMap& map) {
       if (r != GUM_REPLACE_OK) failures += e.id + ": " + replace_text(r) + "; ";
       continue;
     }
-    std::vector<void*> variants = functions_named(e.id);
+    std::string symbol = constructor_symbol(e.id, *e.params);
+    std::vector<void*> variants = functions_named(symbol);
     if (variants.empty() || variants.size() > e.ctor_hooks.size()) {
-      failures += e.id + ": found " + std::to_string(variants.size()) + " constructor symbols; ";
+      failures += e.id + ": found " + std::to_string(variants.size()) + " constructor symbols named " + symbol + "; ";
       continue;
     }
     for (size_t k = 0; k < variants.size(); ++k) {
+      name_function(variants[k], e.id);
       GumReplaceReturn r = gum_interceptor_replace(interceptor, variants[k], e.ctor_hooks[k].first,
                                                    e.ctor_hooks[k].second, nullptr);
       // One Itanium variant can be a bare branch to the other; frida-gum

@@ -353,10 +353,11 @@ struct Entry {
   std::string id;   ///< full function identifier, as in the recording
   std::string cls;  ///< the class it belongs to
   bool ctor = false;
+  const std::type_info* params = nullptr;                        ///< constructor: typeid(void (*)(A...)), to find its symbol
   std::function<void*(const Args&, std::string&)> construct;     ///< top-level constructor
   std::function<Ret(void*, const Args&, std::string&)> call;     ///< top-level method, or a check
   bool hooked = false;                                           ///< intercepted (implementation view)
-  void* target = nullptr;                                        ///< hooked method's code
+  void* target = nullptr;                                        ///< method's code
   void* replacement = nullptr;                                   ///< its hook
   void** original = nullptr;                                     ///< where frida-gum puts the trampoline
   std::vector<std::pair<void*, void**>> ctor_hooks;              ///< hooked constructor: hook per variant
@@ -429,6 +430,7 @@ Entry method(const char* id, const char* cls) {
   Entry e;
   e.id = id;
   e.cls = cls;
+  e.target = code_address(P);
   e.call = [](void* self, const Args& args, std::string& err) {
     return call_with<P>(self, args, err,
                         std::make_index_sequence<std::tuple_size_v<typename Traits<decltype(P)>::Params>>{});
@@ -453,6 +455,7 @@ Entry constructor(const char* id, const char* cls) {
   e.id = id;
   e.cls = cls;
   e.ctor = true;
+  e.params = &typeid(void (*)(A...));
   e.construct = [](const Args& args, std::string& err) {
     return construct_with<C, A...>(args, err, std::index_sequence_for<A...>{});
   };

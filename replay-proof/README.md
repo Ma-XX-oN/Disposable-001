@@ -69,5 +69,7 @@ view:
 | 33 | empty-wrong | client | implementation | FAIL `exception_mismatch`, interaction 8, call 1 |
 | 34 | never-empty | client | implementation | FAIL `missing_exception`, interaction 8, call 1 |
 | 35 | written | client-move (Python), client-set (C++) | implementation | ERROR `invalid_recording`: a move in Python; `set` on a by-value result in `calls`, not handled yet |
+| 36 | connection-skeleton | pool | surface | FAIL `not_implemented`, `actual.fn` the Connection's send, named as the recording names it (C++: `std::string`, not its demangled spelling); the check skipped |
+| 37 | connect-skeleton | client | surface | FAIL `not_implemented`, `actual.fn` the Client's connect (C++: without GCC's `[abi:cxx11]` tag) |
 
 Run one language: `python run_cases.py <python|cpp>`.

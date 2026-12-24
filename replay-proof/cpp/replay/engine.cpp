@@ -752,8 +752,11 @@ Replay::Replay(std::function<void()> setup, std::function<void()> teardown, cons
     fail_error("invalid_recording", e.what());
   }
   for (const auto& kv : s.config["symbol-table"].o) s.table[kv.first] = kv.second.s;
-  for (const Entry& e : map.entries)
-    if (!e.id.empty()) s.entries[e.id] = &e;
+  for (const Entry& e : map.entries) {
+    if (e.id.find('(') == std::string::npos) continue;  // an assignment hook: no identifier of its own
+    s.entries[e.id] = &e;
+    if (e.target && !e.ctor) name_function(e.target, e.id);
+  }
   for (const Builder& b : map.builders) s.builders[b.id] = &b;
   for (const ExceptionEntry& x : map.exceptions) s.exceptions[x.name] = &x;
   for (const Json& rec : s.records) check_names(rec);

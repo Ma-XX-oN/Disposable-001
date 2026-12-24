@@ -21,7 +21,7 @@ void Client::attach() { conn_ = std::move(pool_.current()); }
 int Client::say(const std::string& text) { return conn_.send(text); }
 
 int Client::once(const std::string& text) {
-  Connection c;
+  Connection c("spare");
   c = pool_.take();
   return c.send(text);
 }

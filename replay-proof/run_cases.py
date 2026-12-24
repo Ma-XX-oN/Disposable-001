@@ -158,6 +158,12 @@ PY_STAGE2 = [
    {'status': 'FAIL', 'reason': 'missing_exception', 'interaction': 8, 'call': 1}, False),
   ('35 implementation, a move in Python', 'written', 'client-move', 'implementation',
    {'status': 'ERROR', 'reason': 'invalid_recording'}, False),
+  ('36 Pool contract, Connection skeleton', 'connection-skeleton', 'pool', 'surface',
+   {'status': 'FAIL', 'reason': 'not_implemented', 'interaction': 3, 'actual.fn': 'Connection.send',
+    'checks_skipped': 1}, False),
+  ('37 surface, Client.connect a skeleton', 'connect-skeleton', 'client', 'surface',
+   {'status': 'FAIL', 'reason': 'not_implemented', 'interaction': 3, 'actual.fn': 'Client.connect'},
+   False),
 ]
 
 CPP_STAGE2 = [
@@ -172,10 +178,10 @@ CPP_STAGE2 = [
   ('28 surface, all written', 'written', 'client', 'surface',
    {'status': 'PASS', 'verified': 10}, True),
   ('29 implementation, all written', 'written', 'client', 'implementation',
-   {'status': 'PASS', 'verified': 23, 'real_calls': 13, 'played_back': 0, 'confirmed': 3,
+   {'status': 'PASS', 'verified': 24, 'real_calls': 14, 'played_back': 0, 'confirmed': 3,
     'checks_run': 3}, True),
   ('30 implementation, Pool and Connection skeletons', 'pool-skeleton', 'client', 'implementation',
-   {'status': 'PASS', 'verified': 23, 'real_calls': 4, 'played_back': 9, 'confirmed': 3,
+   {'status': 'PASS', 'verified': 24, 'real_calls': 5, 'played_back': 9, 'confirmed': 3,
     'checks_run': 0}, True),
   ('31 surface, Pool and Connection skeletons', 'pool-skeleton', 'client', 'surface',
    {'status': 'FAIL', 'reason': 'not_implemented', 'interaction': 3, 'actual.fn': 'Pool::take()'},
@@ -188,6 +194,12 @@ CPP_STAGE2 = [
    {'status': 'FAIL', 'reason': 'missing_exception', 'interaction': 8, 'call': 1}, False),
   ('35 implementation, set on a by-value result in calls', 'written', 'client-set', 'implementation',
    {'status': 'ERROR', 'reason': 'invalid_recording'}, False),
+  ('36 Pool contract, Connection skeleton', 'connection-skeleton', 'pool', 'surface',
+   {'status': 'FAIL', 'reason': 'not_implemented', 'interaction': 3,
+    'actual.fn': 'Connection::send(const std::string&)', 'checks_skipped': 1}, False),
+  ('37 surface, Client::connect a skeleton', 'connect-skeleton', 'client', 'surface',
+   {'status': 'FAIL', 'reason': 'not_implemented', 'interaction': 3, 'actual.fn': 'Client::connect()'},
+   False),
 ]
 
 CASES = {'python': PY_CASES + FAILURE_CASES + PY_STAGE2, 'cpp': CPP_CASES + FAILURE_CASES + CPP_STAGE2}
