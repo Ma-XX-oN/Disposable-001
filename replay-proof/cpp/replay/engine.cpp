@@ -250,12 +250,17 @@ void run_record(int index) {
   } else {
     pop_env();
     restore_gum(&env);
-    std::string fn = function_at(s.signal_where);
+    // The signal's address is the return address of the call to
+    // replay_not_implemented(). That call is [[noreturn]], so the compiler can
+    // make it the function's last instruction, and its return address the
+    // next function's first byte; one byte back lies inside the call itself.
+    void* site = static_cast<char*>(s.signal_where) - 1;
+    std::string fn = function_at(site);
     if (fn.empty()) fn = "?";
     Json a = Json::object();
     a.set("fn", fn);
     Json frames = Json::array();
-    frames.push(frame_at(s.signal_where));
+    frames.push(frame_at(site));
     fail("not_implemented", fn + " is not implemented", Json(), nullptr, &a, frames);
   }
   if (!err.empty()) fail_error("invalid_recording", rec["fn"].s + ": " + err);
