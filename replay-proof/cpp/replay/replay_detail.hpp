@@ -316,29 +316,46 @@ MemberEntry member(const char* cls, const char* name) {
 #ifdef REPLAY_INTERCEPT
 // ---- hooks (implementation view) --------------------------------------------------
 
+// A hook calls the original through frida-gum's trampoline. With MSVC that's a
+// pointer to member, since a member function takes `this` before a hidden
+// return pointer, unlike a free function. With the Itanium C++ ABI (GCC,
+// Clang) it's a plain function pointer taking `this` first, which has the same
+// calling convention there: a pointer to member can't hold every address,
+// since on x86-64 its lowest bit marks a virtual function, and a trampoline
+// can be at an odd address.
+#if defined(_MSC_VER)
+#define REPLAY_MEMBER_ORIGINAL 1
+#endif
+
 template <auto P, class M = decltype(P)>
 struct Hook;
 
 template <auto P, class C, class R, class... A>
 struct Hook<P, R (C::*)(A...)> {
   static inline const char* id = nullptr;
+#ifdef REPLAY_MEMBER_ORIGINAL
   static inline R (Hook::*original)(A...) = nullptr;
+  R call_original(A... a) { return (this->*original)(a...); }
+#else
+  static inline R (*original)(Hook*, A...) = nullptr;
+  R call_original(A... a) { return original(this, a...); }
+#endif
 
   R replacement(A... a) {
     const void* self = this;
     CallState call = begin_call(id, self, args_json(a...), false);
-    if (call.pass) return (this->*original)(a...);
+    if (call.pass) return call_original(a...);
     Env env;
     save_gum(&env);
     push_env(&env);
     if (setjmp(env.buf) == 0) {
       if constexpr (std::is_void_v<R>) {
-        (this->*original)(a...);
+        call_original(a...);
         pop_env();
         end_real(call, Json(), self);
         return;
       } else {
-        R r = (this->*original)(a...);
+        R r = call_original(a...);
         pop_env();
         end_real(call, to_json(r), self);
         return r;
@@ -354,23 +371,29 @@ struct Hook<P, R (C::*)(A...)> {
 template <auto P, class C, class R, class... A>
 struct Hook<P, R (C::*)(A...) const> {
   static inline const char* id = nullptr;
+#ifdef REPLAY_MEMBER_ORIGINAL
   static inline R (Hook::*original)(A...) const = nullptr;
+  R call_original(A... a) const { return (this->*original)(a...); }
+#else
+  static inline R (*original)(const Hook*, A...) = nullptr;
+  R call_original(A... a) const { return original(this, a...); }
+#endif
 
   R replacement(A... a) const {
     const void* self = this;
     CallState call = begin_call(id, self, args_json(a...), false);
-    if (call.pass) return (this->*original)(a...);
+    if (call.pass) return call_original(a...);
     Env env;
     save_gum(&env);
     push_env(&env);
     if (setjmp(env.buf) == 0) {
       if constexpr (std::is_void_v<R>) {
-        (this->*original)(a...);
+        call_original(a...);
         pop_env();
         end_real(call, Json(), self);
         return;
       } else {
-        R r = (this->*original)(a...);
+        R r = call_original(a...);
         pop_env();
         end_real(call, to_json(r), self);
         return r;
@@ -400,12 +423,18 @@ Entry hooked_method(const char* id, const char* cls) {
 template <class C, int K, class... A>
 struct CtorHook {
   static inline const char* id = nullptr;
+#ifdef REPLAY_MEMBER_ORIGINAL
   static inline void* (CtorHook::*original)(A...) = nullptr;
+  void call_original(A... a) { (this->*original)(a...); }
+#else
+  static inline void (*original)(CtorHook*, A...) = nullptr;
+  void call_original(A... a) { original(this, a...); }
+#endif
 
   void* replacement(A... a) {
     void* self = this;
     CallState call = begin_call(id, self, args_json(a...), true);
-    (this->*original)(a...);  // constructors always run for real
+    call_original(a...);  // constructors always run for real
     if (!call.pass) end_real(call, Json(), self);
     return self;  // some ABIs return `this` from a constructor
   }
