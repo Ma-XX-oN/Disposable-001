@@ -29,6 +29,7 @@ import typing
 from replay import NotImplemented as ReplayNotImplemented
 
 ENGINE_DIR = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.abspath(os.getcwd())  # the repository root, where the runner runs
 MISSING = object()
 
 
@@ -102,11 +103,16 @@ def jsonable(value):
 
 
 def frame_list(frame):
-  """Frames outside Replay, innermost first, from a frame object."""
+  """Frames of the code under test, innermost first, from a frame object.
+
+  Only those under the repository root and outside Replay: a failure found by
+  the harness's own checks has none, rather than the standard library's.
+  """
   frames = []
   while frame is not None:
-    path = os.path.abspath(frame.f_code.co_filename)
-    if not path.startswith(ENGINE_DIR):
+    name = frame.f_code.co_filename  # "<frozen runpy>" for a frozen module: no file
+    path = os.path.abspath(name)
+    if not name.startswith('<') and path.startswith(ROOT) and not path.startswith(ENGINE_DIR):
       frames.append({'file': path, 'line': frame.f_lineno, 'column': None,
                      'function': frame.f_code.co_qualname})
     frame = frame.f_back
