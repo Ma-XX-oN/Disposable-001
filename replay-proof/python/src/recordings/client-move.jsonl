@@ -1,4 +1,4 @@
-{"surface": {"run": ["python", "-m", "replay", "--surface", "client.py"]}, "implementation": {"run": ["python", "-m", "replay", "--implementation", "client.py"]}, "init": {"file": "init_proof.py", "setup": "setup()", "teardown": "teardown()"}}
+{"surface": {"run": ["python", "-m", "replay", "--surface", "client.py", "pool.py"]}, "implementation": {"run": ["python", "-m", "replay", "--implementation", "client.py", "pool.py"]}, "init": {"file": "init_proof.py", "setup": "setup()", "teardown": "teardown()"}}
 {"fn": "Pool.__init__", "pargs": [2], "ctor": {"set": "p"}}
 {"fn": "Client.__init__", "pargs": [{"get": "p"}], "ctor": {"set": "cl"}}
 {"obj": {"get": "cl"}, "fn": "Client.connect", "result": "", "calls": [{"obj": {"get": "p"}, "fn": "Pool.take", "result": {"move": "cl.conn"}}]}

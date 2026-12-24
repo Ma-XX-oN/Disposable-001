@@ -3,7 +3,6 @@
 import copy
 
 import replay
-from pool import PoolEmpty  # pylint: disable=unused-import  # the module's imports, as when written
 
 
 class Client:
