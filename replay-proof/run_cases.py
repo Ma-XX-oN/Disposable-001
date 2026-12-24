@@ -1,0 +1,202 @@
+"""Runs the Replay proof's cases for one language and prints a summary.
+
+Usage: python run_cases.py <python|cpp>
+
+Each case builds a fresh working copy of the code under test (the language's
+src/ with one stages/<state>/ laid over it), runs one recording in one view
+through controller.py, and compares chosen result fields with the expected
+outcome. Exits 1 if any case doesn't match. Writes every result to
+results-<language>-<os>.json beside this script.
+"""
+
+import json
+import os
+import platform
+import shutil
+import subprocess
+import sys
+import tempfile
+
+import controller
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+class Prefix(str):
+  """An expected string that the actual one need only start with."""
+
+
+# name, code state, recording, view, expected fields ('a.b' looks inside),
+# and whether init's marker files must exist afterwards
+PY_CASES = [
+  ('1 surface, all written', 'written', 'stack', 'surface',
+   {'status': 'PASS', 'verified': 5}, True),
+  ('2 implementation, all written', 'written', 'stack', 'implementation',
+   {'status': 'PASS', 'verified': 10, 'real_calls': 5, 'played_back': 0}, True),
+  ('3 implementation, Array a skeleton', 'array-skeleton', 'stack', 'implementation',
+   {'status': 'PASS', 'real_calls': 1, 'played_back': 4}, True),
+  ('4 surface, Array a skeleton', 'array-skeleton', 'stack', 'surface',
+   {'status': 'FAIL', 'reason': 'not_implemented', 'interaction': 2,
+    'actual.fn': 'Array.set'}, True),
+  ('5 surface, Stack.pop a skeleton', 'pop-skeleton', 'stack', 'surface',
+   {'status': 'FAIL', 'reason': 'not_implemented', 'interaction': 4,
+    'actual.fn': 'Stack.pop', 'stack.0.function': 'Stack.pop'}, True),
+  ('6 implementation, Array.get wrong', 'array-wrong', 'stack', 'implementation',
+   {'status': 'FAIL', 'reason': 'result_mismatch', 'interaction': 4, 'call': 'result'},
+   False),
+  ('7 implementation, wrong argument recorded', 'written', 'stack-wrong-arg', 'implementation',
+   {'status': 'FAIL', 'reason': 'argument_mismatch', 'interaction': 2, 'call': 1,
+    'stack.0.function': 'Stack.push'}, False),
+  ('8 implementation, recorded call never made', 'written', 'stack-missing', 'implementation',
+   {'status': 'FAIL', 'reason': 'missing_call', 'interaction': 2, 'call': 2}, False),
+  ('9a surface, buffering Stack', 'stack-buffered', 'stack', 'surface',
+   {'status': 'PASS'}, False),
+  ('9b implementation, buffering Stack', 'stack-buffered', 'stack', 'implementation',
+   {'status': 'FAIL', 'reason': 'missing_call', 'interaction': 2, 'call': 1}, False),
+  ('10 implementation, misspelt function', 'written', 'stack-bad-name', 'implementation',
+   {'status': 'ERROR', 'reason': 'unknown_name'}, False),
+  ('11a Array contract, skeleton', 'array-skeleton', 'array', 'surface',
+   {'status': 'FAIL', 'reason': 'not_implemented', 'interaction': 2,
+    'actual.fn': 'Array.set'}, False),
+  ('11b Array contract, written', 'written', 'array', 'surface',
+   {'status': 'PASS', 'verified': 5}, False),
+  ('12a surface, unparsable Stack', 'broken', 'stack', 'surface',
+   {'status': 'INCOMPLETE'}, False),
+  ('12b implementation, unparsable Stack', 'broken', 'stack', 'implementation',
+   {'status': 'INCOMPLETE'}, False),
+]
+
+CPP_CASES = [
+  ('1 surface, all written', 'written', 'stack', 'surface',
+   {'status': 'PASS', 'verified': 5}, True),
+  ('2 implementation, all written', 'written', 'stack', 'implementation',
+   {'status': 'PASS', 'verified': 10, 'real_calls': 5, 'played_back': 0}, True),
+  ('3 implementation, Array a skeleton', 'array-skeleton', 'stack', 'implementation',
+   {'status': 'PASS', 'real_calls': 1, 'played_back': 4}, True),
+  ('4 surface, Array a skeleton', 'array-skeleton', 'stack', 'surface',
+   {'status': 'FAIL', 'reason': 'not_implemented', 'interaction': 2,
+    'actual.fn': 'Array::set(int, int)'}, True),
+  ('5 surface, Stack::pop a skeleton', 'pop-skeleton', 'stack', 'surface',
+   {'status': 'FAIL', 'reason': 'not_implemented', 'interaction': 4,
+    'actual.fn': 'Stack::pop()', 'stack.0.function': 'Stack::pop()'}, True),
+  ('6 implementation, Array::get wrong', 'array-wrong', 'stack', 'implementation',
+   {'status': 'FAIL', 'reason': 'result_mismatch', 'interaction': 4, 'call': 'result'},
+   False),
+  ('7 implementation, wrong argument recorded', 'written', 'stack-wrong-arg', 'implementation',
+   {'status': 'FAIL', 'reason': 'argument_mismatch', 'interaction': 2, 'call': 1,
+    'stack.0.function': 'Stack::push(int)'}, False),
+  ('8 implementation, recorded call never made', 'written', 'stack-missing', 'implementation',
+   {'status': 'FAIL', 'reason': 'missing_call', 'interaction': 2, 'call': 2}, False),
+  ('9a surface, buffering Stack', 'stack-buffered', 'stack', 'surface',
+   {'status': 'PASS'}, False),
+  ('9b implementation, buffering Stack', 'stack-buffered', 'stack', 'implementation',
+   {'status': 'FAIL', 'reason': 'missing_call', 'interaction': 2, 'call': 1}, False),
+  ('10 implementation, misspelt function', 'written', 'stack-bad-name', 'implementation',
+   {'status': 'ERROR', 'reason': 'unknown_name'}, False),
+  ('11a Array contract, skeleton', 'array-skeleton', 'array', 'surface',
+   {'status': 'FAIL', 'reason': 'not_implemented', 'interaction': 2,
+    'actual.fn': 'Array::set(int, int)'}, False),
+  ('11b Array contract, written', 'written', 'array', 'surface',
+   {'status': 'PASS', 'verified': 5}, False),
+  ('12a surface, Stack doesn\'t compile', 'broken', 'stack', 'surface',
+   {'status': 'INCOMPLETE'}, False),
+  ('12b implementation, Stack doesn\'t compile', 'broken', 'stack', 'implementation',
+   {'status': 'INCOMPLETE'}, False),
+]
+
+CASES = {'python': PY_CASES, 'cpp': CPP_CASES}
+
+
+def field(result, path):
+  value = result
+  for part in path.split('.'):
+    if isinstance(value, list) and part.isdigit() and int(part) < len(value):
+      value = value[int(part)]
+    elif isinstance(value, dict) and part in value:
+      value = value[part]
+    else:
+      return '<absent>'
+  return value
+
+
+def working_copy(lang, state):
+  """A fresh copy of the language's src/, with stages/<state>/ laid over it."""
+  root = tempfile.mkdtemp(prefix=f'replay-{lang}-')
+  shutil.copytree(os.path.join(HERE, lang, 'src'), root, dirs_exist_ok=True)
+  if state != 'written':
+    shutil.copytree(os.path.join(HERE, lang, 'stages', state), root, dirs_exist_ok=True)
+  return root
+
+
+def language_env(lang):
+  env = dict(os.environ)
+  if lang == 'python':
+    env['PYTHONPATH'] = os.path.join(HERE, 'python')
+    env['PYTHONDONTWRITEBYTECODE'] = '1'
+  else:
+    env['REPLAY_HOME'] = os.path.join(HERE, 'cpp', 'replay')
+  return env
+
+
+def run_case(lang, case):
+  name, state, recording, view, expected, markers = case
+  root = working_copy(lang, state)
+  try:
+    result, log = controller.run_view(root, os.path.join(root, 'recordings', recording + '.jsonl'),
+                                      view, language_env(lang))
+    problems = []
+    for path, want in expected.items():
+      got = field(result, path)
+      ok = got.startswith(want) if isinstance(want, Prefix) and isinstance(got, str) else got == want
+      if not ok:
+        problems.append(f'{path}: expected {want!r}, got {got!r}')
+    if markers:
+      for marker in ('setup.marker', 'teardown.marker'):
+        if not os.path.exists(os.path.join(root, marker)):
+          problems.append(f'{marker} missing: init did not run')
+    return {'case': name, 'state': state, 'recording': recording, 'view': view,
+            'ok': not problems, 'problems': problems, 'result': result, 'log': log}
+  finally:
+    shutil.rmtree(root, ignore_errors=True)
+
+
+def production(lang):
+  """The code under test with nothing from Replay: case 14."""
+  root = working_copy(lang, 'written')
+  try:
+    if lang == 'python':
+      env = dict(os.environ, PYTHONDONTWRITEBYTECODE='1')
+      env.pop('PYTHONPATH', None)
+      proc = subprocess.run([sys.executable, 'production_check.py'], cwd=root, env=env,
+                            capture_output=True, text=True, check=False)
+    else:
+      env = language_env(lang)
+      proc = subprocess.run([sys.executable, 'production_check.py'], cwd=root, env=env,
+                            capture_output=True, text=True, check=False)
+    out = (proc.stdout + proc.stderr).strip()
+    return {'case': '14 production, all written', 'ok': proc.returncode == 0,
+            'problems': [] if proc.returncode == 0 else [out[-1500:]], 'output': out[-1500:]}
+  finally:
+    shutil.rmtree(root, ignore_errors=True)
+
+
+def main():
+  lang = sys.argv[1]
+  results = [run_case(lang, case) for case in CASES[lang]]
+  results.append(production(lang))
+  failures = 0
+  for r in results:
+    status = r.get('result', {}).get('status', '')
+    print(f'{"ok  " if r["ok"] else "BAD "} {r["case"]:<48} {status}')
+    for p in r['problems']:
+      print(f'       {p}')
+    failures += not r['ok']
+  name = f'results-{lang}-{platform.system().lower()}.json'
+  with open(os.path.join(HERE, name), 'w', encoding='utf-8') as f:
+    json.dump(results, f, indent=2)
+  print(f'{len(results) - failures} of {len(results)} cases as expected; details in {name}')
+  return 1 if failures else 0
+
+
+if __name__ == '__main__':
+  sys.exit(main())

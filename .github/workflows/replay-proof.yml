@@ -1,0 +1,42 @@
+name: Replay proof (current design)
+on:
+  push:
+    branches:
+      - experiment/replay-proof2-*
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-24.04, lang: python, cxx: ''}
+          - {os: ubuntu-24.04, lang: cpp, cxx: g++}
+          - {os: ubuntu-24.04, lang: cpp, cxx: clang++}
+          - {os: macos-15, lang: python, cxx: ''}
+          - {os: macos-15, lang: cpp, cxx: clang++}
+          - {os: windows-latest, lang: python, cxx: ''}
+          - {os: windows-latest, lang: cpp, cxx: ''}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Run the proof's cases
+        shell: bash
+        run: |
+          if [ -n "${{ matrix.cxx }}" ]; then export CXX=${{ matrix.cxx }}; fi
+          python replay-proof/run_cases.py ${{ matrix.lang }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: replay-proof-${{ matrix.lang }}-${{ matrix.os }}-${{ matrix.cxx || 'default' }}
+          path: replay-proof/results-*.json
+          retention-days: 7
+          if-no-files-found: warn

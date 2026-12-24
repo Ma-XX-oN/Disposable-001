@@ -1,0 +1,93 @@
+"""The Python runner: python -m replay --view <surface|implementation> <surface-file>
+
+The fixed template for every Python test (REPLAY.md "Build and run
+protocol"). Reads the recording from REPLAY_RECORDING, installs the import
+hook (implementation view only), imports the surface's file and `init.file`
+from the repository root (the working directory), evaluates `setup`, runs the
+recording, evaluates `teardown`, and writes REPLAY_RESULT.
+
+Exit status: 0 PASS, 1 FAIL, 2 ERROR, 3 INCOMPLETE.
+"""
+
+import argparse
+import importlib.util
+import json
+import os
+import sys
+import traceback
+
+from replay import engine as replay_engine
+from replay import hook
+
+EXIT = {'PASS': 0, 'FAIL': 1, 'ERROR': 2, 'INCOMPLETE': 3}
+
+
+def write(result):
+  with open(os.environ['REPLAY_RESULT'], 'w', encoding='utf-8') as f:
+    json.dump(result, f, indent=2)
+  return EXIT[result['status']]
+
+
+def import_file(path):
+  """Import a source file of the code under test by path."""
+  name = os.path.splitext(os.path.basename(path))[0]
+  spec = importlib.util.spec_from_file_location(name, path)
+  module = importlib.util.module_from_spec(spec)
+  sys.modules[name] = module
+  spec.loader.exec_module(module)
+  return module
+
+
+def main(argv):
+  parser = argparse.ArgumentParser(prog='python -m replay')
+  parser.add_argument('--view', required=True, choices=('surface', 'implementation'))
+  parser.add_argument('surface_file')
+  args = parser.parse_args(argv)
+  root = os.path.abspath(os.getcwd())
+  try:
+    engine = replay_engine.Engine(os.environ['REPLAY_RECORDING'], args.view)
+  except (OSError, ValueError, replay_engine.RecordingError) as e:
+    return write({'status': 'ERROR', 'reason': 'invalid_recording', 'message': str(e)})
+
+  init = engine.config.get('init')
+  ids = engine.intercepted() if engine.implementation() else set()
+  if ids:
+    hook.install(root, engine, ids)
+  sys.path.insert(0, root)
+  try:
+    init_module = import_file(os.path.join(root, init['file'])) if init else None
+    surface = import_file(os.path.join(root, args.surface_file))
+    hook.wrap_module(surface, engine, ids)
+  except SyntaxError as e:
+    return write({'status': 'INCOMPLETE', 'reason': 'parse_failed', 'message': str(e)})
+  except Exception:  # pylint: disable=broad-except
+    return write({'status': 'ERROR', 'reason': 'import_failed',
+                  'message': traceback.format_exc()})
+  try:
+    engine.find_classes(root)
+    engine.check_names()
+  except replay_engine.RecordingError as e:
+    return write({'status': 'ERROR', 'reason': 'unknown_name', 'message': str(e)})
+
+  if init and init.get('setup'):
+    try:
+      eval(init['setup'], vars(init_module))  # pylint: disable=eval-used
+    except Exception:  # pylint: disable=broad-except
+      return write({'status': 'ERROR', 'reason': 'setup_failed',
+                    'message': traceback.format_exc()})
+  error = None
+  try:
+    engine.run()
+  except replay_engine.RecordingError as e:
+    error = {'status': 'ERROR', 'reason': 'invalid_recording', 'message': str(e)}
+  if init and init.get('teardown'):
+    try:
+      eval(init['teardown'], vars(init_module))  # pylint: disable=eval-used
+    except Exception:  # pylint: disable=broad-except
+      error = error or {'status': 'ERROR', 'reason': 'teardown_failed',
+                        'message': traceback.format_exc()}
+  return write(error or engine.result())
+
+
+if __name__ == '__main__':
+  sys.exit(main(sys.argv[1:]))

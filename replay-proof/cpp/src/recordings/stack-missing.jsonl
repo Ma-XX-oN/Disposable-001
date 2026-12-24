@@ -1,0 +1,6 @@
+{"surface": {"build": ["python", "build.py", "surface", "stack.h"], "run": ["python", "run.py", "surface"]}, "implementation": {"build": ["python", "build.py", "implementation", "stack.h"], "run": ["python", "run.py", "implementation"]}, "init": {"file": "init_proof.h", "setup": "proof_setup()", "teardown": "proof_teardown()"}, "symbol-table": {"Stack": "Stack::Stack(int)", "push": "Stack::push(int)", "pop": "Stack::pop()", "Array": "Array::Array(int)", "set": "Array::set(int, int)", "get": "Array::get(int) const"}}
+{"fn": "Stack", "pargs": [10], "ctor": {"set": "s"}, "calls": [{"fn": "Array", "pargs": [10], "ctor": {"set": "s.a_"}}]}
+{"obj": {"get": "s"}, "fn": "push", "pargs": [3], "calls": [{"obj": {"get": "s.a_"}, "fn": "set", "pargs": [0, 3]}, {"obj": {"get": "s.a_"}, "fn": "get", "pargs": [0], "result": 3}]}
+{"obj": {"get": "s"}, "fn": "push", "pargs": [5], "calls": [{"obj": {"get": "s.a_"}, "fn": "set", "pargs": [1, 5]}]}
+{"obj": {"get": "s"}, "fn": "pop", "result": {"obj": {"get": "s.a_"}, "fn": "get", "pargs": [1], "result": 5}}
+{"obj": {"get": "s"}, "fn": "pop", "result": {"obj": {"get": "s.a_"}, "fn": "get", "pargs": [0], "result": 3}}
