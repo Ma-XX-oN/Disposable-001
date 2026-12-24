@@ -56,8 +56,15 @@ def main(argv):
   if ids:
     hook.install(root, engine, ids)
   sys.path.insert(0, root)
+  # init.file imported on its own, so that its errors have a reason of their own.
   try:
     init_module = import_file(os.path.join(root, init['file'])) if init else None
+  except SyntaxError as e:
+    return write({'status': 'INCOMPLETE', 'reason': 'init_parse_failed', 'message': str(e)})
+  except Exception:  # pylint: disable=broad-except
+    return write({'status': 'ERROR', 'reason': 'init_import_failed',
+                  'message': traceback.format_exc()})
+  try:
     surface = import_file(os.path.join(root, args.surface_file))
     hook.wrap_module(surface, engine, ids)
   except SyntaxError as e:

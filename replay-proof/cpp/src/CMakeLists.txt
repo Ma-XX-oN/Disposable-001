@@ -36,6 +36,10 @@ foreach(view surface implementation)
   target_include_directories(code_${view} PRIVATE ${REPLAY_HOME})
   target_compile_options(code_${view} PRIVATE ${NO_OPT})
 
+  # The recording's init.file on its own too, written by build.py.
+  add_library(init_${view} OBJECT ${GENERATED_DIR}/init_check.cpp)
+  target_include_directories(init_${view} PRIVATE ${REPLAY_HOME} ${CMAKE_SOURCE_DIR})
+
   add_executable(${view} ${REPLAY_HOME}/runner.cpp ${REPLAY_HOME}/engine.cpp ${REPLAY_HOME}/symbols.cpp
                  $<TARGET_OBJECTS:code_${view}>)
   target_include_directories(${view} PRIVATE ${REPLAY_HOME} ${CMAKE_SOURCE_DIR} ${GENERATED_DIR})

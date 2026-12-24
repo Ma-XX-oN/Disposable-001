@@ -10,3 +10,11 @@ def setup():
 def teardown():
   with open('teardown.marker', 'w', encoding='utf-8') as f:
     f.write('teardown ran\n')
+
+
+def fail_setup():
+  raise RuntimeError('setup failed on purpose')
+
+
+def fail_teardown():
+  raise RuntimeError('teardown failed on purpose')

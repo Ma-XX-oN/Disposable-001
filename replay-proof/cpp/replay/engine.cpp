@@ -94,14 +94,23 @@ void write(const Json& result) {
   out << result.dump() << "\n";
 }
 
-void run_teardown() {
+/** Runs `teardown` once, if any; returns "" or what it threw. */
+std::string run_teardown() {
   State& s = st();
-  if (!s.teardown) return;
+  if (!s.teardown) return "";
   auto teardown = std::move(s.teardown);
   s.teardown = nullptr;
   s.in_init = true;  // its calls go straight to the real code
-  teardown();
+  std::string error;
+  try {
+    teardown();
+  } catch (const std::exception& e) {
+    error = e.what();
+  } catch (...) {
+    error = "an exception that isn't a std::exception";
+  }
   s.in_init = false;
+  return error;
 }
 
 [[noreturn]] void fail(const std::string& reason, const std::string& message, const Json& call,
@@ -114,7 +123,8 @@ void run_teardown() {
   if (expected) r.set("expected", *expected);
   if (actual) r.set("actual", *actual);
   r.set("stack", frames);
-  run_teardown();
+  std::string teardown_error = run_teardown();
+  if (!teardown_error.empty()) fail_error("teardown_failed", teardown_error);
   write(r);
   std::fflush(nullptr);
   std::_Exit(1);
@@ -239,14 +249,26 @@ void run_record(int index) {
   save_gum(&env);
   push_env(&env);
   if (setjmp(env.buf) == 0) {
-    if (e.ctor) {
-      obj = e.construct(args.a, err);
-    } else {
-      const Name& target = lookup(rec["obj"]["get"].s);
-      if (!target.object) fail_error("invalid_recording", rec["obj"]["get"].s + " isn't an object");
-      actual = e.call(const_cast<void*>(target.ptr), args.a, err);
+    std::string thrown;
+    try {
+      if (e.ctor) {
+        obj = e.construct(args.a, err);
+      } else {
+        const Name& target = lookup(rec["obj"]["get"].s);
+        if (!target.object) fail_error("invalid_recording", rec["obj"]["get"].s + " isn't an object");
+        actual = e.call(const_cast<void*>(target.ptr), args.a, err);
+      }
+    } catch (const std::exception& ex) {
+      thrown = ex.what();
+    } catch (...) {
+      thrown = "an exception that isn't a std::exception";
     }
     pop_env();
+    if (!thrown.empty()) {
+      Json a = Json::object();
+      a.set("fn", e.id).set("exception", thrown);
+      fail("unexpected_exception", e.id + " threw: " + thrown, Json(), nullptr, &a, Json::array());
+    }
   } else {
     pop_env();
     restore_gum(&env);
@@ -378,6 +400,14 @@ void end_real(const CallState& call, const Json& result, const void* self) {
   ++s.verified;
 }
 
+[[noreturn]] void unexpected_exception(const CallState& call, const char* id, const std::string& what) {
+  State& s = st();
+  const Json& exp = *s.expected[static_cast<size_t>(call.index)];
+  Json a = Json::object();
+  a.set("fn", id).set("exception", what);
+  fail("unexpected_exception", std::string(id) + " threw: " + what, label(call.index), &exp, &a, caller_frames());
+}
+
 const Json& end_played_back(const CallState& call) {
   State& s = st();
   --s.depth;
@@ -401,10 +431,15 @@ Replay::Replay(std::function<void()> setup, std::function<void()> teardown, cons
     if (!in) throw std::runtime_error("cannot open REPLAY_RECORDING");
     std::string line;
     bool first = true;
-    while (std::getline(in, line)) {
+    for (int number = 1; std::getline(in, line); ++number) {
       if (!line.empty() && line.back() == '\r') line.pop_back();
       if (line.find_first_not_of(" \t") == std::string::npos) continue;
-      Json rec = Json::parse(line);
+      Json rec;
+      try {
+        rec = Json::parse(line);
+      } catch (const std::exception& e) {
+        throw std::runtime_error("recording line " + std::to_string(number) + ": " + e.what());
+      }
       if (first) {
         s.config = rec;
         first = false;
@@ -435,7 +470,8 @@ Replay::Replay(std::function<void()> setup, std::function<void()> teardown, cons
   s.in_init = false;
   s.teardown = std::move(teardown);
   for (size_t k = 0; k < s.records.size(); ++k) run_record(static_cast<int>(k));
-  run_teardown();
+  std::string teardown_error = run_teardown();
+  if (!teardown_error.empty()) fail_error("teardown_failed", teardown_error);
   write(counts("PASS"));
   status_ = 0;
 }

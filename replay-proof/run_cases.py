@@ -104,7 +104,31 @@ CPP_CASES = [
    {'status': 'INCOMPLETE'}, False),
 ]
 
-CASES = {'python': PY_CASES, 'cpp': CPP_CASES}
+# The remaining failure reasons, the same in both languages.
+FAILURE_CASES = [
+  ('15 implementation, a call the recording lacks', 'written', 'stack-extra-call', 'implementation',
+   {'status': 'FAIL', 'reason': 'unexpected_call', 'interaction': 2, 'call': 1}, False),
+  ('16 implementation, another function recorded', 'written', 'stack-wrong-function', 'implementation',
+   {'status': 'FAIL', 'reason': 'call_mismatch', 'interaction': 2, 'call': 1}, False),
+  ('17 implementation, another object recorded', 'written', 'stack-wrong-receiver', 'implementation',
+   {'status': 'FAIL', 'reason': 'receiver_mismatch', 'interaction': 3, 'call': 1}, False),
+  ('18 implementation, member bound to a scratch Array', 'stack-scratch', 'stack-scratch', 'implementation',
+   {'status': 'FAIL', 'reason': 'member_mismatch', 'interaction': 1}, False),
+  ('19a surface, the Array\'s get throws', 'array-throws', 'stack', 'surface',
+   {'status': 'FAIL', 'reason': 'unexpected_exception', 'interaction': 4}, False),
+  ('19b implementation, the Array\'s get throws', 'array-throws', 'stack', 'implementation',
+   {'status': 'FAIL', 'reason': 'unexpected_exception', 'interaction': 4, 'call': 'result'}, False),
+  ('20 surface, setup throws', 'written', 'stack-bad-setup', 'surface',
+   {'status': 'ERROR', 'reason': 'setup_failed'}, False),
+  ('21 surface, teardown throws', 'written', 'stack-bad-teardown', 'surface',
+   {'status': 'ERROR', 'reason': 'teardown_failed'}, False),
+  ('22 surface, a malformed recording line', 'written', 'stack-malformed', 'surface',
+   {'status': 'ERROR', 'reason': 'invalid_recording'}, False),
+  ('23 surface, init file doesn\'t compile', 'init-broken', 'stack', 'surface',
+   {'status': 'INCOMPLETE', 'reason': Prefix('init_')}, False),
+]
+
+CASES ={'python': PY_CASES + FAILURE_CASES, 'cpp': CPP_CASES + FAILURE_CASES}
 
 
 def field(result, path):

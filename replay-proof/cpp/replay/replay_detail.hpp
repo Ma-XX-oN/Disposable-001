@@ -151,6 +151,7 @@ struct CallState {
 CallState begin_call(const char* id, const void* self, const Json& args, bool ctor);
 void end_real(const CallState& call, const Json& result, const void* self);
 const Json& end_played_back(const CallState& call);
+[[noreturn]] void unexpected_exception(const CallState& call, const char* id, const std::string& what);
 [[noreturn]] void fail_error(const std::string& reason, const std::string& message);
 
 template <class R>
@@ -349,16 +350,22 @@ struct Hook<P, R (C::*)(A...)> {
     save_gum(&env);
     push_env(&env);
     if (setjmp(env.buf) == 0) {
-      if constexpr (std::is_void_v<R>) {
-        call_original(a...);
-        pop_env();
-        end_real(call, Json(), self);
-        return;
-      } else {
-        R r = call_original(a...);
-        pop_env();
-        end_real(call, to_json(r), self);
-        return r;
+      try {
+        if constexpr (std::is_void_v<R>) {
+          call_original(a...);
+          pop_env();
+          end_real(call, Json(), self);
+          return;
+        } else {
+          R r = call_original(a...);
+          pop_env();
+          end_real(call, to_json(r), self);
+          return r;
+        }
+      } catch (const std::exception& e) {
+        unexpected_exception(call, id, e.what());
+      } catch (...) {
+        unexpected_exception(call, id, "an exception that isn't a std::exception");
       }
     }
     pop_env();
@@ -387,16 +394,22 @@ struct Hook<P, R (C::*)(A...) const> {
     save_gum(&env);
     push_env(&env);
     if (setjmp(env.buf) == 0) {
-      if constexpr (std::is_void_v<R>) {
-        call_original(a...);
-        pop_env();
-        end_real(call, Json(), self);
-        return;
-      } else {
-        R r = call_original(a...);
-        pop_env();
-        end_real(call, to_json(r), self);
-        return r;
+      try {
+        if constexpr (std::is_void_v<R>) {
+          call_original(a...);
+          pop_env();
+          end_real(call, Json(), self);
+          return;
+        } else {
+          R r = call_original(a...);
+          pop_env();
+          end_real(call, to_json(r), self);
+          return r;
+        }
+      } catch (const std::exception& e) {
+        unexpected_exception(call, id, e.what());
+      } catch (...) {
+        unexpected_exception(call, id, "an exception that isn't a std::exception");
       }
     }
     pop_env();

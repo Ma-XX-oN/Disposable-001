@@ -38,8 +38,14 @@ class RecordingError(Exception):
 
 def load_recording(path):
   """Return (configuration record, top-level records) from a JSONL file."""
+  records = []
   with open(path, encoding='utf-8') as f:
-    records = [json.loads(line) for line in f if line.strip()]
+    for number, line in enumerate(f, 1):
+      if line.strip():
+        try:
+          records.append(json.loads(line))
+        except json.JSONDecodeError as e:
+          raise RecordingError(f'recording line {number}, column {e.colno}: {e.msg}') from e
   if not records:
     raise RecordingError('the recording is empty')
   return records[0], records[1:]

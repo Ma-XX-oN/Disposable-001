@@ -17,6 +17,7 @@ jobs:
           - {os: ubuntu-24.04, lang: cpp, cxx: clang++}
           - {os: macos-15, lang: python, cxx: ''}
           - {os: macos-15, lang: cpp, cxx: clang++}
+          - {os: macos-15, lang: cpp, cxx: g++-14}
           - {os: windows-latest, lang: python, cxx: ''}
           - {os: windows-latest, lang: cpp, cxx: ''}
     runs-on: ${{ matrix.os }}

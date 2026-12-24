@@ -36,5 +36,14 @@ view:
 | 12 | broken | stack | both | INCOMPLETE |
 | 13 | cases 1 to 5 | | | `init`'s setup and teardown ran, teardown also after a FAIL |
 | 14 | written | | production | Python: Replay neither importable nor loaded. C++: no Replay or frida-gum code in the binary |
+| 15 | written | stack-extra-call | implementation | FAIL `unexpected_call`, interaction 2, call 1 |
+| 16 | written | stack-wrong-function | implementation | FAIL `call_mismatch`, interaction 2, call 1 |
+| 17 | written | stack-wrong-receiver | implementation | FAIL `receiver_mismatch`, interaction 3, call 1 |
+| 18 | stack-scratch | stack-scratch | implementation | FAIL `member_mismatch`, interaction 1 |
+| 19 | array-throws | stack | surface / implementation | FAIL `unexpected_exception`, interaction 4 / and `call: "result"` |
+| 20 | written | stack-bad-setup | surface | ERROR `setup_failed` |
+| 21 | written | stack-bad-teardown | surface | ERROR `teardown_failed` |
+| 22 | written | stack-malformed | surface | ERROR `invalid_recording` |
+| 23 | init-broken | stack | surface | INCOMPLETE, reason `init_parse_failed` (Python) or `init_build_failed` (C++) |
 
 Run one language: `python run_cases.py <python|cpp>`.

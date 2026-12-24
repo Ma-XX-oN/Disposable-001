@@ -1,11 +1,11 @@
 """Build helper for the C++ proof: python build.py <surface|implementation|production> <api-file>
 
 Generates the view's header from REPLAY_RECORDING with Replay's replay_gen.py,
-configures CMake, builds the code under test on its own, and then the view's
-runner. Writes a result to REPLAY_RESULT and exits nonzero when the build
-fails:
+configures CMake, builds the code under test on its own, then the recording's
+init.file on its own, and then the view's runner. Writes a result to
+REPLAY_RESULT and exits nonzero when the build fails:
 
-- INCOMPLETE when the code under test itself doesn't compile;
+- INCOMPLETE when the code under test or init.file doesn't compile;
 - ERROR when the recording can't be turned into a map, or the map doesn't
   compile against the code, which means the recording names something the
   code doesn't have.
@@ -67,11 +67,17 @@ def main():
   view, api_file = sys.argv[1], sys.argv[2]
   home = os.environ['REPLAY_HOME']
   os.makedirs(GENERATED, exist_ok=True)
+  init_file = ''
   if view != 'production':
     code, out = run([sys.executable, os.path.join(home, 'replay_gen.py'), os.environ['REPLAY_RECORDING'], view,
                      os.path.join(GENERATED, f'replay_generated_{view}.h')])
     if code != 0:
       finish('ERROR', 'invalid_recording', out)
+    with open(os.environ['REPLAY_RECORDING'], encoding='utf-8') as f:
+      init_file = json.loads(f.readline()).get('init', {}).get('file', '')
+  # init.file compiled on its own, so that its errors are INCOMPLETE too.
+  with open(os.path.join(GENERATED, 'init_check.cpp'), 'w', encoding='utf-8') as f:
+    f.write(f'#include "{init_file}"\n' if init_file else '// no init.file\n')
   try:
     kit = devkit() if view == 'implementation' else ''
   except Exception as e:  # pylint: disable=broad-except
@@ -90,6 +96,9 @@ def main():
   code, out = run(build + [f'code_{view}'])
   if code != 0:
     finish('INCOMPLETE', 'build_failed', out)
+  code, out = run(build + [f'init_{view}'])
+  if code != 0:
+    finish('INCOMPLETE', 'init_build_failed', out)
   code, out = run(build + [view])
   if code != 0:
     finish('ERROR', 'unknown_name', 'the map generated from the recording does not compile against the code: '
