@@ -1,4 +1,4 @@
-{"surface": {"run": ["python", "-m", "replay", "--view", "surface", "stack.py"]}, "implementation": {"run": ["python", "-m", "replay", "--view", "implementation", "stack.py"]}, "init": {"file": "init_proof.py", "setup": "setup()", "teardown": "teardown()"}}
+{"surface": {"run": ["python", "-m", "replay", "--surface", "stack.py"]}, "implementation": {"run": ["python", "-m", "replay", "--implementation", "stack.py"]}, "init": {"file": "init_proof.py", "setup": "setup()", "teardown": "teardown()"}}
 {"fn": "Stack.__init__", "pargs": [10], "ctor": {"set": "s"}, "calls": [{"fn": "Array.__init__", "pargs": [10], "ctor": {"set": "s.a"}}]}
 {"obj": {"get": "s"}, "fn": "Stack.push", "pargs": [3], "calls": [{"obj": {"get": "s.a"}, "fn": "Array.set", "pargs": [0, 4]}]}
 {"obj": {"get": "s"}, "fn": "Stack.push", "pargs": [5], "calls": [{"obj": {"get": "s.a"}, "fn": "Array.set", "pargs": [1, 5]}]}

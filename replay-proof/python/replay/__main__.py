@@ -1,4 +1,4 @@
-"""The Python runner: python -m replay --view <surface|implementation> <surface-file>
+"""The Python runner: python -m replay --surface|--implementation <surface-file>
 
 The fixed template for every Python test (REPLAY.md "Build and run
 protocol"). Reads the recording from REPLAY_RECORDING, installs the import
@@ -40,7 +40,9 @@ def import_file(path):
 
 def main(argv):
   parser = argparse.ArgumentParser(prog='python -m replay')
-  parser.add_argument('--view', required=True, choices=('surface', 'implementation'))
+  view = parser.add_mutually_exclusive_group(required=True)
+  view.add_argument('--surface', dest='view', action='store_const', const='surface')
+  view.add_argument('--implementation', dest='view', action='store_const', const='implementation')
   parser.add_argument('surface_file')
   args = parser.parse_args(argv)
   root = os.path.abspath(os.getcwd())

@@ -1,4 +1,4 @@
-{"surface": {"run": ["python", "-m", "replay", "--view", "surface", "fixed_array.py"]}, "implementation": {"run": ["python", "-m", "replay", "--view", "implementation", "fixed_array.py"]}}
+{"surface": {"run": ["python", "-m", "replay", "--surface", "fixed_array.py"]}, "implementation": {"run": ["python", "-m", "replay", "--implementation", "fixed_array.py"]}}
 {"fn": "Array.__init__", "pargs": [4], "ctor": {"set": "a"}}
 {"obj": {"get": "a"}, "fn": "Array.set", "pargs": [0, 3]}
 {"obj": {"get": "a"}, "fn": "Array.set", "pargs": [1, 5]}
