@@ -17,6 +17,7 @@
 
 #include <Replay.hpp>
 
+#include <array>
 #include <csetjmp>
 #include <cstddef>
 #include <cstring>
@@ -191,32 +192,87 @@ struct Arg {
   Json value;
   void* object = nullptr;
   bool out_only = false;  ///< an out parameter with no `value`: it starts default-constructed
+  bool move = false;      ///< a by-value object parameter moved, not copied, from `object`
 };
 using Args = std::vector<Arg>;
+
+/** A raw or smart pointer: a set on its result names the object it points to. */
+template <class T>
+struct PointerLike : std::false_type {};
+template <class T>
+struct PointerLike<T*> : std::true_type {
+  using Pointee = std::remove_const_t<T>;
+  static const void* get(T* p) { return p; }
+};
+template <class T, class D>
+struct PointerLike<std::unique_ptr<T, D>> : std::true_type {
+  using Pointee = std::remove_const_t<T>;
+  static const void* get(const std::unique_ptr<T, D>& p) { return p.get(); }
+};
+template <class T>
+struct PointerLike<std::shared_ptr<T>> : std::true_type {
+  using Pointee = std::remove_const_t<T>;
+  static const void* get(const std::shared_ptr<T>& p) { return p.get(); }
+};
+template <class T>
+constexpr bool is_pointer_like_v = PointerLike<Plain<T>>::value;
 
 /** Whether a parameter of type P is an out or in/out value parameter: a non-const lvalue reference to a value. */
 template <class P>
 constexpr bool is_out_v = std::is_lvalue_reference_v<P> && !std::is_const_v<std::remove_reference_t<P>> &&
                           is_value_v<P>;
 
-/** A parameter of type P, filled from an Arg: a value is converted, an object passed by reference. */
+/** Whether a parameter of type P is an object passed by value, which an argument copies or moves into. */
+template <class P>
+constexpr bool by_value_object_v =
+    !std::is_reference_v<P> && !is_value_v<P> && std::is_class_v<Plain<P>> && !is_pointer_like_v<P>;
+
+/** A by-value object parameter, copied or moved from an object Replay holds: converts to the parameter. */
+template <class P>
+struct Source {
+  Plain<P>* from = nullptr;
+  bool move = false;
+  operator Plain<P>() const { return move ? Plain<P>(std::move(*from)) : Plain<P>(*from); }
+};
+
+template <class P>
+using HeldOf = std::conditional_t<
+    is_value_v<P>, Plain<P>,
+    std::conditional_t<std::is_pointer_v<Plain<P>>, Plain<P>,
+                       std::conditional_t<by_value_object_v<P>, Source<P>, Plain<P>*>>>;
+
+/**
+ * A parameter of type P, filled from an Arg: a value is converted; a pointer
+ * is the object's address (null for a null argument); a by-value object is
+ * copied or moved into the parameter, which it initialises directly; an
+ * object reference refers to the object.
+ */
 template <class P>
 struct Param {
-  using Held = std::conditional_t<is_value_v<P>, Plain<P>, Plain<P>*>;
+  using Held = HeldOf<P>;
   static bool get(const Arg& a, Held& out) {
     if constexpr (is_value_v<P>) {
       if (a.out_only) return true;
       return Value<Plain<P>>::from(a.value, out);
+    } else if constexpr (std::is_pointer_v<Plain<P>>) {
+      out = static_cast<Plain<P>>(a.object);
+      return true;
+    } else if constexpr (by_value_object_v<P>) {
+      out.from = static_cast<Plain<P>*>(a.object);
+      out.move = a.move;
+      return out.from != nullptr;
     } else {
       out = static_cast<Plain<P>*>(a.object);
       return out != nullptr;
     }
   }
-  static Plain<P>& pass(Held& h) {
-    if constexpr (is_value_v<P>)
+  static decltype(auto) pass(Held& h) {
+    if constexpr (is_value_v<P> || by_value_object_v<P>)
+      return (h);
+    else if constexpr (std::is_pointer_v<Plain<P>>)
       return h;
     else
-      return *h;
+      return (*h);
   }
 };
 
@@ -277,6 +333,12 @@ Ret ret_of(const Plain<R>& r) {
   Ret ret;
   if constexpr (is_value_v<R>) {
     ret.value = to_json(r);
+  } else if constexpr (is_pointer_like_v<R>) {
+    // The object pointed to, which stays put however the pointer is moved;
+    // a null pointer is the value null.
+    ret.object = PointerLike<Plain<R>>::get(r);
+    ret.reference = true;
+    ret.type = &typeid(typename PointerLike<Plain<R>>::Pointee);
   } else {
     ret.object = &r;
     ret.reference = std::is_reference_v<R>;
@@ -315,7 +377,12 @@ struct CallState {
   bool pass = true;  ///< not matched: an API's inside, init, teardown or Replay's own call
   int index = -1;    ///< its entry among the running record's calls
 };
-CallState begin_call(const char* id, const void* self, const Json& args, bool ctor);
+/**
+ * A hooked call, before it runs. `addrs` holds each argument's object, for
+ * the recording's objects and copies and moves (null for a constructor): what
+ * a reference or pointer refers to, or a by-value parameter itself.
+ */
+CallState begin_call(const char* id, const void* self, const Json& args, bool ctor, const void* const* addrs);
 void end_real(const CallState& call, const Ret& result, const void* self);
 /** A real call threw: returns if it's the exception the recording expects, else fails. */
 void end_real_exception(const CallState& call, const char* id, const std::type_info& type, const char* what);
@@ -339,9 +406,22 @@ Json out_played(const CallState& call, std::size_t index);
 #ifdef REPLAY_INTERCEPT
 /** intercept.cpp: the hidden pointer to the caller's object, as the running hooked call arrived with it. */
 const void* return_slot();
+/**
+ * intercept.cpp: whether the running hooked constructor, of `self`, was
+ * called by a `new` expression (REPLAY.md "Constructions in calls"): `self`
+ * is a pointer an operator new returned that nothing has been constructed
+ * into yet, both were entered with the same stack pointer, and the call
+ * instruction before the constructor's return address calls one of its `n`
+ * variants in `ctors`, directly or through an import stub.
+ */
+bool made_by_new(const void* self, void* const* ctors, std::size_t n);
+/** Whether hooks pass calls straight through now: an API's inside, init, teardown or Replay's own call. */
+bool passing();
 #endif
 /** A copy or move assignment of a type a recording copies or moves into a name. */
 void assigned(bool move, const void* target, const void* source);
+/** A copy or move construction of a type an argument copies or moves: the next matched call checks it. */
+void constructed(bool move, const void* target, const void* source);
 /** Constructs a played-back object of `type` into `storage`, from the form's `value` or by `fallback`. */
 void build(void* storage, const std::type_info& type, const Json& form, const char* id,
            void (*fallback)(void* storage, const char* id));
@@ -409,7 +489,27 @@ void default_construct(void* storage, const char* id) {
 template <class R>
 R played_back_object(const CallState& call, const Json& form, const char* id, const void* slot) {
   using T = Plain<R>;
-  if constexpr (std::is_reference_v<R>) {
+  if constexpr (is_pointer_like_v<R>) {
+    // REPLAY.md's ownership table: a raw pointer borrows an object Replay
+    // owns; a smart pointer owns one Replay built for it. `null` is a null
+    // pointer.
+    using U = typename PointerLike<T>::Pointee;
+    if (form.kind == Json::Null) return T();
+    if constexpr (std::is_pointer_v<T>) {
+      auto kept = std::make_unique<Slot<U>>();
+      build(kept->storage(), typeid(U), form, id, &default_construct<U>);
+      U& obj = kept->adopt();
+      keep(std::move(kept));
+      played_object(call, form, &obj, true, false, nullptr);
+      return &obj;
+    } else {
+      void* storage = ::operator new(sizeof(U));  // as `new U`, so the smart pointer's delete matches
+      build(storage, typeid(U), form, id, &default_construct<U>);
+      U* obj = std::launder(static_cast<U*>(storage));
+      played_object(call, form, obj, true, false, nullptr);
+      return T(obj);
+    }
+  } else if constexpr (std::is_reference_v<R>) {
     auto kept = std::make_unique<Slot<T>>();  // Replay owns it; the code under test borrows it
     build(kept->storage(), typeid(T), form, id, &default_construct<T>);
     T& obj = kept->adopt();
@@ -427,18 +527,27 @@ R played_back_object(const CallState& call, const Json& form, const char* id, co
 
 // ---- the symbol map ---------------------------------------------------------------
 
+/** One hook for one variant of a constructor (Itanium's C1 and C2 may both exist). */
+struct CtorVariant {
+  void* replacement = nullptr;
+  void** original = nullptr;  ///< where frida-gum puts the trampoline
+  void** target = nullptr;    ///< where the variant's own code address goes, or null
+};
+
 struct Entry {
   std::string id;   ///< full function identifier, as in the recording
+  std::string new_id;  ///< hooked constructor: its `new T::T(...)` identifier, when the recording names it
   std::string cls;  ///< the class it belongs to
   bool ctor = false;
   const std::type_info* params = nullptr;                        ///< constructor: typeid(void (*)(A...)), to find its symbol
   std::function<void*(const Args&, std::string&)> construct;     ///< top-level constructor
   std::function<Ret(void*, const Args&, std::string&)> call;     ///< top-level method, or a check
   bool hooked = false;                                           ///< intercepted (implementation view)
+  bool optional = false;                                         ///< a hook that may find nothing to patch
   void* target = nullptr;                                        ///< method's code
   void* replacement = nullptr;                                   ///< its hook
   void** original = nullptr;                                     ///< where frida-gum puts the trampoline
-  std::vector<std::pair<void*, void**>> ctor_hooks;              ///< hooked constructor: hook per variant
+  std::vector<CtorVariant> ctor_hooks;                           ///< hooked constructor: hook per variant
 };
 
 struct MemberEntry {
@@ -661,12 +770,13 @@ void after_params(const CallState& call, bool real, V&... v) {
  * read as the call arrived (REPLAY.md "C++ objects and constructors").
  */
 template <class R, class F, class G>
-R run_hooked(const char* id, const void* self, const Json& args, F&& original, G&& after) {
+R run_hooked(const char* id, const void* self, const Json& args, const void* const* addrs, F&& original,
+             G&& after) {
   const void* slot = nullptr;
-  if constexpr (!std::is_void_v<R> && !std::is_reference_v<R> && !is_value_v<R>) {
+  if constexpr (!std::is_void_v<R> && !std::is_reference_v<R> && !is_value_v<R> && !is_pointer_like_v<R>) {
     if constexpr (returned_in_memory<Plain<R>>()) slot = return_slot();
   }
-  CallState call = begin_call(id, self, args, false);
+  CallState call = begin_call(id, self, args, false, addrs);
   if (call.pass) return original();
   Env env;
   save_gum(&env);
@@ -711,6 +821,57 @@ R run_hooked(const char* id, const void* self, const Json& args, F&& original, G
     return played_back_object<R>(call, form, id, slot);
 }
 
+/**
+ * Whether a by-value parameter of type A comes in by address: an object that
+ * isn't trivially copyable, in every ABI tested (on MSVC, unless its size is
+ * 1, 2, 4 or 8 bytes). A hook then declares it as a reference, the same in
+ * the ABI, and passes the caller's own copy on rather than making another
+ * (REPLAY.md "C++ objects and constructors").
+ */
+template <class A>
+constexpr bool indirect_v() {
+  if constexpr (!by_value_object_v<A>) {
+    return false;
+  } else {
+#if defined(_MSC_VER)
+    constexpr std::size_t n = sizeof(Plain<A>);
+    return !std::is_trivially_copyable_v<Plain<A>> && n != 1 && n != 2 && n != 4 && n != 8;
+#else
+    return !std::is_trivially_copyable_v<Plain<A>>;
+#endif
+  }
+}
+
+template <class A>
+using HookParam = std::conditional_t<indirect_v<A>(), Plain<A>&, A>;
+
+/** The object an argument refers to: a reference's or pointer's, or a by-value parameter itself. */
+template <class A, class V>
+const void* address_of(V& v) {
+  if constexpr (std::is_pointer_v<Plain<A>>)
+    return v;
+  else
+    return &v;
+}
+
+template <class A, class V>
+void destroy_one(V& v) {
+  if constexpr (indirect_v<A>())
+    v.~V();
+  else
+    (void)v;
+}
+
+/** On MSVC the function called destroys its by-value arguments, so a played-back call's hook does. */
+template <class... A, class... V>
+void destroy_played_back(V&... v) {
+#if defined(_MSC_VER)
+  (destroy_one<A>(v), ...);
+#else
+  ((void)v, ...);
+#endif
+}
+
 template <auto P, class M = decltype(P)>
 struct Hook;
 
@@ -718,16 +879,22 @@ template <auto P, class C, class R, class... A>
 struct Hook<P, R (C::*)(A...)> {
   static inline const char* id = nullptr;
 #ifdef REPLAY_MEMBER_ORIGINAL
-  static inline R (Hook::*original)(A...) = nullptr;
-  R call_original(A... a) { return (this->*original)(a...); }
+  static inline R (Hook::*original)(HookParam<A>...) = nullptr;
+  R call_original(HookParam<A>... a) { return (this->*original)(static_cast<HookParam<A>&&>(a)...); }
 #else
-  static inline R (*original)(Hook*, A...) = nullptr;
-  R call_original(A... a) { return original(this, a...); }
+  static inline R (*original)(Hook*, HookParam<A>...) = nullptr;
+  R call_original(HookParam<A>... a) { return original(this, static_cast<HookParam<A>&&>(a)...); }
 #endif
 
-  R replacement(A... a) {
-    return run_hooked<R>(id, this, args_json(a...), [&]() -> R { return call_original(a...); },
-                         [&](const CallState& call, bool real) { after_params<A...>(call, real, a...); });
+  R replacement(HookParam<A>... a) {
+    const std::array<const void*, sizeof...(A) + 1> addrs{address_of<A>(a)..., nullptr};
+    return run_hooked<R>(
+        id, this, args_json(a...), addrs.data(),
+        [&]() -> R { return call_original(static_cast<HookParam<A>&&>(a)...); },
+        [&](const CallState& call, bool real) {
+          after_params<A...>(call, real, a...);
+          if (!real) destroy_played_back<A...>(a...);
+        });
   }
 };
 
@@ -735,16 +902,22 @@ template <auto P, class C, class R, class... A>
 struct Hook<P, R (C::*)(A...) const> {
   static inline const char* id = nullptr;
 #ifdef REPLAY_MEMBER_ORIGINAL
-  static inline R (Hook::*original)(A...) const = nullptr;
-  R call_original(A... a) const { return (this->*original)(a...); }
+  static inline R (Hook::*original)(HookParam<A>...) const = nullptr;
+  R call_original(HookParam<A>... a) const { return (this->*original)(static_cast<HookParam<A>&&>(a)...); }
 #else
-  static inline R (*original)(const Hook*, A...) = nullptr;
-  R call_original(A... a) const { return original(this, a...); }
+  static inline R (*original)(const Hook*, HookParam<A>...) = nullptr;
+  R call_original(HookParam<A>... a) const { return original(this, static_cast<HookParam<A>&&>(a)...); }
 #endif
 
-  R replacement(A... a) const {
-    return run_hooked<R>(id, this, args_json(a...), [&]() -> R { return call_original(a...); },
-                         [&](const CallState& call, bool real) { after_params<A...>(call, real, a...); });
+  R replacement(HookParam<A>... a) const {
+    const std::array<const void*, sizeof...(A) + 1> addrs{address_of<A>(a)..., nullptr};
+    return run_hooked<R>(
+        id, this, args_json(a...), addrs.data(),
+        [&]() -> R { return call_original(static_cast<HookParam<A>&&>(a)...); },
+        [&](const CallState& call, bool real) {
+          after_params<A...>(call, real, a...);
+          if (!real) destroy_played_back<A...>(a...);
+        });
   }
 };
 
@@ -761,41 +934,127 @@ Entry hooked_method(const char* id, const char* cls) {
   return e;
 }
 
-/** One hook per constructor variant found (Itanium C1/C2 may both exist). */
+/**
+ * One hook per constructor variant found (Itanium C1/C2 may both exist). A
+ * `new T(...)` and a plain construction reach the same constructor; the hook
+ * tells them apart, and a form the recording doesn't name runs unmatched.
+ */
+/** The code of each variant of a constructor, as hooked: a call to any of them is a call to it. */
+template <class C, class... A>
+struct CtorTargets {
+  static inline void* addrs[4] = {};
+};
+
 template <class C, int K, class... A>
 struct CtorHook {
-  static inline const char* id = nullptr;
+  static inline const char* id = nullptr;      ///< the plain form's identifier, if the recording names it
+  static inline const char* new_id = nullptr;  ///< the `new` form's, if the recording names it
 #ifdef REPLAY_MEMBER_ORIGINAL
   static inline void* (CtorHook::*original)(A...) = nullptr;
-  void call_original(A... a) { (this->*original)(a...); }
+  void call_original(A... a) { (this->*original)(static_cast<A&&>(a)...); }
 #else
   static inline void (*original)(CtorHook*, A...) = nullptr;
-  void call_original(A... a) { original(this, a...); }
+  void call_original(A... a) { original(this, static_cast<A&&>(a)...); }
 #endif
 
   void* replacement(A... a) {
     void* self = this;
-    CallState call = begin_call(id, self, args_json(a...), true);
-    call_original(a...);  // constructors always run for real
+    const char* chosen = nullptr;
+    if (!passing()) chosen = new_id && made_by_new(self, CtorTargets<C, A...>::addrs, 4) ? new_id : id;
+    if (!chosen) {  // not matched: an API's inside, Replay's own, or a form the recording doesn't name
+      call_original(static_cast<A&&>(a)...);
+      return self;
+    }
+    CallState call = begin_call(chosen, self, args_json(a...), true, nullptr);
+    call_original(static_cast<A&&>(a)...);  // constructors always run for real
     if (!call.pass) end_real(call, Ret{}, self);
     return self;  // some ABIs return `this` from a constructor
   }
 };
 
-template <class C, int K, class... A>
-std::pair<void*, void**> ctor_hook(const char* id) {
-  using H = CtorHook<C, K, A...>;
-  H::id = id;
-  return {code_address(&H::replacement), reinterpret_cast<void**>(&H::original)};
+/**
+ * A copy (Move false) or move (Move true) constructor of T: confirms an
+ * argument that a recording copies or moves into a by-value parameter.
+ */
+template <class T, bool Move, int K>
+struct CopyCtorHook {
+  using Source = std::conditional_t<Move, T&&, const T&>;
+#ifdef REPLAY_MEMBER_ORIGINAL
+  static inline void* (CopyCtorHook::*original)(Source) = nullptr;
+  void call_original(Source other) { (this->*original)(static_cast<Source>(other)); }
+#else
+  static inline void (*original)(CopyCtorHook*, Source) = nullptr;
+  void call_original(Source other) { original(this, static_cast<Source>(other)); }
+#endif
+
+  void* replacement(Source other) {
+    call_original(static_cast<Source>(other));
+    constructed(Move, this, &other);
+    return this;
+  }
+};
+
+template <class T, bool Move>
+Entry copy_ctor_entry(const char* cls) {
+  using S = std::conditional_t<Move, T&&, const T&>;
+  std::string name = cls;
+  std::string last = name.substr(name.rfind(':') == std::string::npos ? 0 : name.rfind(':') + 1);
+  Entry e;
+  e.id = name + "::" + last + (Move ? "(" + name + "&&)" : "(const " + name + "&)");
+  e.cls = cls;
+  e.ctor = true;
+  e.hooked = true;
+  e.optional = true;  // a class with only a copy constructor has no move constructor to find
+  e.params = &typeid(void (*)(S));
+  e.ctor_hooks = {
+      {code_address(&CopyCtorHook<T, Move, 0>::replacement),
+       reinterpret_cast<void**>(&CopyCtorHook<T, Move, 0>::original), nullptr},
+      {code_address(&CopyCtorHook<T, Move, 1>::replacement),
+       reinterpret_cast<void**>(&CopyCtorHook<T, Move, 1>::original), nullptr},
+      {code_address(&CopyCtorHook<T, Move, 2>::replacement),
+       reinterpret_cast<void**>(&CopyCtorHook<T, Move, 2>::original), nullptr},
+      {code_address(&CopyCtorHook<T, Move, 3>::replacement),
+       reinterpret_cast<void**>(&CopyCtorHook<T, Move, 3>::original), nullptr}};
+  return e;
 }
 
-/** A hooked constructor; it can be a top-level call too. */
+/**
+ * Hooks on T's copy and move constructors, for arguments the recording
+ * copies or moves into a by-value parameter of type T. A trivially copyable
+ * type is copied byte for byte, with no call to hook.
+ */
+template <class T>
+std::vector<Entry> copy_constructors(const char* cls) {
+  std::vector<Entry> out;
+  if constexpr (!std::is_trivially_copyable_v<T>) {
+    out.push_back(copy_ctor_entry<T, false>(cls));
+    out.push_back(copy_ctor_entry<T, true>(cls));
+  }
+  return out;
+}
+
+template <class C, int K, class... A>
+CtorVariant ctor_hook(const char* id, const char* new_id) {
+  using H = CtorHook<C, K, A...>;
+  H::id = id;
+  H::new_id = new_id;
+  return {code_address(&H::replacement), reinterpret_cast<void**>(&H::original), &CtorTargets<C, A...>::addrs[K]};
+}
+
+/**
+ * A hooked constructor; it can be a top-level call too. `new_id` names its
+ * `new T::T(...)` form, when the recording does; `plain` says whether the
+ * recording names the plain form too.
+ */
 template <class C, class... A>
-Entry hooked_constructor(const char* id, const char* cls) {
+Entry hooked_constructor(const char* id, const char* cls, const char* new_id = "", bool plain = true) {
   Entry e = constructor<C, A...>(id, cls);
   e.hooked = true;
-  e.ctor_hooks = {ctor_hook<C, 0, A...>(id), ctor_hook<C, 1, A...>(id), ctor_hook<C, 2, A...>(id),
-                  ctor_hook<C, 3, A...>(id)};
+  e.new_id = new_id;
+  const char* plain_id = plain ? id : nullptr;
+  const char* new_form = *new_id ? new_id : nullptr;
+  e.ctor_hooks = {ctor_hook<C, 0, A...>(plain_id, new_form), ctor_hook<C, 1, A...>(plain_id, new_form),
+                  ctor_hook<C, 2, A...>(plain_id, new_form), ctor_hook<C, 3, A...>(plain_id, new_form)};
   return e;
 }
 

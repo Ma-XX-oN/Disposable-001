@@ -28,6 +28,12 @@ class Connection {
   /** Closes it. */
   void close();
 
+  /** Opens it. */
+  void open();
+
+  /** @return Its port; noexcept, so not yet written it can't throw. */
+  int port() const noexcept;
+
   /** @param text Text to send. @return The number of characters sent. */
   int send(const std::string& text);
 

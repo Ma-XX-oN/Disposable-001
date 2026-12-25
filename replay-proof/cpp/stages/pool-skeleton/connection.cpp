@@ -38,4 +38,8 @@ bool Connection::is_open() const { replay_not_implemented(); }
 
 void Connection::close() { replay_not_implemented(); }
 
+void Connection::open() { replay_not_implemented(); }
+
+int Connection::port() const noexcept { replay_not_implemented(); }
+
 int Connection::send(const std::string&) { replay_not_implemented(); }

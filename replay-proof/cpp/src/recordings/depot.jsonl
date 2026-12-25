@@ -1,0 +1,12 @@
+{"surface": {"build": ["python", "build.py", "surface", "depot.h"], "run": ["python", "run.py", "surface"]}, "implementation": {"build": ["python", "build.py", "implementation", "depot.h"], "run": ["python", "run.py", "implementation"]}, "init": {"file": "init_proof.h", "setup": "proof_setup()", "teardown": "proof_teardown()"}, "symbol-table": {"Depot": "Depot::Depot()", "NamedConnection": "Connection::Connection(const std::string&)", "give_back": "Depot::give_back(Connection)", "spares": "Depot::spares() const", "make": "Depot::make(const std::string&)", "share": "Depot::share()", "find": "Depot::find(const std::string&)", "name": "Connection::name() const", "send": "Connection::send(const std::string&)"}}
+{"fn": "Depot", "ctor": {"set": "d"}}
+{"fn": "NamedConnection", "pargs": ["c1"], "ctor": {"set": "c"}}
+{"obj": {"get": "d"}, "fn": "give_back", "pargs": [{"copy": "c"}]}
+{"obj": {"get": "d"}, "fn": "give_back", "pargs": [{"move": "c"}]}
+{"obj": {"get": "d"}, "fn": "spares", "result": 2}
+{"obj": {"get": "d"}, "fn": "make", "pargs": ["x"], "result": {"set": "u", "check": [{"obj": {"get": "u"}, "fn": "name", "result": "x"}]}}
+{"obj": {"get": "u"}, "fn": "send", "pargs": ["hi"], "result": 2}
+{"obj": {"get": "d"}, "fn": "share", "result": {"set": "s", "check": [{"obj": {"get": "s"}, "fn": "name", "result": "shared"}]}}
+{"obj": {"get": "d"}, "fn": "find", "pargs": ["main"], "result": {"set": "f"}}
+{"obj": {"get": "f"}, "fn": "name", "result": "main"}
+{"obj": {"get": "d"}, "fn": "find", "pargs": ["none"], "result": null}

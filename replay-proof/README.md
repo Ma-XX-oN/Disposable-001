@@ -1,4 +1,4 @@
-# Replay proof: the current design, stages 1, 2 and 3a
+# Replay proof: the current design, stages 1, 2 and 3
 
 A throwaway experiment for RepoWorkflow's
 [REPLAY.md](https://github.com/Ma-XX-oN/RepoWorkflow/blob/fix-csv-ticket-state/REPLAY.md):
@@ -39,6 +39,18 @@ Stage 3a covers a Keeper, a Meter and a Gauge:
   NaN, infinity and `epsilon`; C++'s `double` and `std::vector`;
 - a C++ exception played back by its type alone, and Python's `type` checked
   on a real result.
+
+Stage 3b covers a Borrower on a Depot:
+
+- arguments copied or moved into a by-value parameter, at the top level and
+  in `calls`: C++ confirms them by hooking the copy and move constructors,
+  and its hooks pass a by-value argument through by address; Python checks a
+  copy isn't the named object;
+- results by `std::unique_ptr`, `std::shared_ptr` and raw pointer, played
+  back as REPLAY.md's ownership table says, and `null` for a null pointer;
+- a `noexcept` function not written yet, and a signal crossing a hook: a
+  written function whose callee isn't written is played back itself;
+- `new T(...)` told from a plain construction in `calls` (C++).
 
 Each case lays one code state (`<lang>/stages/<state>/`) over the code under
 test (`<lang>/src/`) in a fresh working copy and runs one recording in one
@@ -97,5 +109,14 @@ view:
 | 49 | meter-skeleton | gauge | implementation | PASS, typed values played back |
 | 50 | meter-wrong | meter | surface | FAIL `result_mismatch`: Python a list where the type says tuple, C++ a ratio outside `epsilon` |
 | 51 | take-subclass | pool | surface | Python only: FAIL `result_mismatch`, a subclass where `type` says Connection |
+| 52 | written | borrower | surface | PASS |
+| 53 | written | borrower | implementation | PASS, every call real; the copy and the move confirmed; `new` told from plain (C++) |
+| 54 | depot-skeleton | borrower | implementation | PASS, the Depot's calls played back: pointer and smart-pointer results, `null` |
+| 55 | open-skeleton | borrower | implementation | PASS: a written function whose callee isn't written is played back; C++'s noexcept `port()` too |
+| 56 | open-skeleton | borrower | surface | FAIL `not_implemented`: C++ the noexcept `port()`, Python `open()` |
+| 57 | lend-moves (C++), lend-shares (Python) | borrower | implementation | FAIL `copy_mismatch`, interaction 3, `call: 1` |
+| 58 | written | depot | surface | PASS: copies and moves into by-value parameters at the top level, pointer results |
+| 59 | find-wrong | depot | surface | FAIL `result_mismatch`: an object where the recording says `null` |
+| 60 | new-plain | borrower | implementation | C++ only: FAIL `call_mismatch`, interaction 12: a plain construction where the recording says `new` |
 
 Run one language: `python run_cases.py <python|cpp>`.

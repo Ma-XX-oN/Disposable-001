@@ -322,6 +322,8 @@ class Engine:
     """The value the harness passes: in, typed, or an out or in/out container it checks afterwards."""
     if isinstance(form, dict) and 'get' in form:
       return self.get(form['get'])
+    if isinstance(form, dict) and 'copy' in form:  # a copy of a bound object, the harness's own
+      return copy.copy(self.get(form['copy']))
     if isinstance(form, dict) and 'set' in form:  # out or in/out: a container the function fills
       if 'value' in form:
         return build_value(form, 'value')
@@ -337,6 +339,8 @@ class Engine:
       want = self.get(form['get'])
       return want is actual if not isinstance(want, (int, float, str, bool, type(None))) \
           else same_value(want, actual)
+    if isinstance(form, dict) and 'copy' in form:  # checked by check_copies, as copy_mismatch
+      return True
     if isinstance(form, dict) and 'set' in form:  # out or in/out: only what goes in is checked here
       if 'value' not in form:
         return True
@@ -350,6 +354,17 @@ class Engine:
     if 'type' in form or 'epsilon' in form:
       return typed_matches(form, actual, 'expected')
     return same_value(form['expected'], actual)
+
+  def check_copies(self, rec, args, call, actual):
+    """Each argument recorded as a copy must not be the named object (REPLAY.md "Names")."""
+    for k, form in enumerate(rec.get('pargs', [])):
+      if isinstance(form, dict) and 'copy' in form and k < len(args):
+        source = self.get(form['copy'])
+        if args[k] is source or type(args[k]) is not type(source):
+          what = 'is the named object itself' if args[k] is source else f'is a {type(args[k]).__name__}'
+          self.fail('copy_mismatch', f'{rec["fn"]}: argument {k + 1} {what}, but the recording declares a '
+                    f'copy of {form["copy"]}', call, {'copy': form['copy']}, actual)
+        self.confirmed += 1
 
   def check_outs(self, rec, args, call):
     """After a real call: each out or in/out parameter against its `expected`; its name bound to it."""
@@ -521,6 +536,7 @@ class Engine:
       self.fail('receiver_mismatch', f'{fid} was called on another object', label,
                 exp, actual)
     want = exp.get('pargs', [])
+    self.check_copies(exp, args, label, actual)
     if len(want) != len(args) or not all(self.matches(w, a) for w, a in zip(want, args)) \
         or exp.get('nargs', {}) != kwargs:
       self.fail('argument_mismatch', f'{fid} expected {want}, got {actual["pargs"]}',

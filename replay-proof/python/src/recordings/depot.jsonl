@@ -1,0 +1,9 @@
+{"surface": {"run": ["python", "-m", "replay", "--surface", "depot.py"]}, "implementation": {"run": ["python", "-m", "replay", "--implementation", "depot.py"]}, "init": {"file": "init_proof.py", "setup": "setup()", "teardown": "teardown()"}}
+{"fn": "Depot.__init__", "ctor": {"set": "d"}}
+{"fn": "Connection.__init__", "pargs": ["c1"], "ctor": {"set": "c"}}
+{"obj": {"get": "d"}, "fn": "Depot.give_back", "pargs": [{"copy": "c"}]}
+{"obj": {"get": "d"}, "fn": "Depot.give_back", "pargs": [{"get": "c"}]}
+{"obj": {"get": "d"}, "fn": "Depot.spares", "result": 2}
+{"obj": {"get": "d"}, "fn": "Depot.find", "pargs": ["main"], "result": {"set": "f", "type": "Connection"}}
+{"obj": {"get": "f"}, "fn": "Connection.name", "result": "main"}
+{"obj": {"get": "d"}, "fn": "Depot.find", "pargs": ["none"], "result": null}

@@ -74,6 +74,7 @@ struct State {
   Json result_value;
   std::vector<std::pair<std::string, std::string>> members;  // dotted names bound in this record, and how
   Pending pending;
+  std::map<const void*, std::pair<bool, const void*>> constructions;  // copy/move constructed: target -> (move, source)
   long long verified = 0, played_back = 0, real_calls = 0;
   long long confirmed = 0, checks_run = 0, checks_skipped = 0;
   void* signal_where = nullptr;
@@ -254,6 +255,9 @@ Args call_args(const Json& forms) {
         a.object = const_cast<void*>(n.ptr);
       else
         a.value = n.value;
+    } else if (f.has("copy") || f.has("move")) {  // a by-value object copied or moved from a bound one
+      a.move = f.has("move");
+      a.object = const_cast<void*>(lookup(f[a.move ? "move" : "copy"].s).ptr);
     } else if (f.has("set")) {  // out or in/out: starts as its value, or default-constructed
       if (f.has("value"))
         a.value = typed_value(f, "value");
@@ -355,9 +359,14 @@ void run_checks(const Json& form, const void* subject, const std::string& name, 
 
 /** Check a real call's result against its result form; null form means unchecked. */
 void check_result(const Json* form, const Ret& actual, const Json& call) {
-  if (!form || form->kind == Json::Null) return;
+  if (!form) return;  // no `result`: unchecked
   Json got = Json::object();
   got.set("result", result_json(actual));
+  if (form->kind == Json::Null) {  // `null`: no value, or a null pointer
+    if (actual.object || actual.value.kind != Json::Null)
+      fail("result_mismatch", "expected null, got " + result_json(actual).dump(), call, form, &got, Json::array());
+    return;
+  }
   if (form->has("get")) {
     const Name& n = lookup((*form)["get"].s);
     bool same = n.object ? actual.object == n.ptr : (!actual.object && n.value == actual.value);
@@ -491,6 +500,7 @@ void run_record(int index) {
   s.result_value = Json();
   s.cursor = 0;
   s.members.clear();
+  s.constructions.clear();
   const Json& result_form = rec["result"];
   bool result_call = result_form.has("fn");
   if (kImplementation) {
@@ -576,10 +586,10 @@ void run_record(int index) {
              Json(), &result_form, &got, Json::array());
       }
     } else {
-      check_result(&result_form["result"], actual, Json());
+      check_result(result_form.has("result") ? &result_form["result"] : nullptr, actual, Json());
     }
   } else {
-    check_result(&result_form, actual, Json());
+    check_result(rec.has("result") ? &result_form : nullptr, actual, Json());
   }
   for (const auto& bound : s.members) {
     const std::string& name = bound.first;
@@ -635,6 +645,11 @@ std::string install_hooks(const SymbolMap&) { return ""; }
 Json caller_frames() { return Json::array(); }
 #endif
 
+bool passing() {
+  const State& s = st();
+  return s.depth > 0 || s.top < 0 || s.in_init;
+}
+
 Internal::Internal() : previous_(st().in_init) { st().in_init = true; }
 Internal::~Internal() { st().in_init = previous_; }
 
@@ -648,7 +663,7 @@ void keep(std::unique_ptr<SlotBase> slot) { st().kept.push_back(std::move(slot))
   std::_Exit(2);
 }
 
-CallState begin_call(const char* id, const void* self, const Json& args, bool ctor) {
+CallState begin_call(const char* id, const void* self, const Json& args, bool ctor, const void* const* addrs) {
   State& s = st();
   if (s.depth > 0 || s.top < 0 || s.in_init) return CallState{};
   if (s.pending.active) unconfirmed();  // a copy or move must happen before the next call
@@ -674,13 +689,40 @@ CallState begin_call(const char* id, const void* self, const Json& args, bool ct
   }
   const Json& want_args = exp["pargs"];
   bool same = want_args.a.size() == args.a.size();
-  for (size_t k = 0; same && k < want_args.a.size(); ++k) same = argument_matches(want_args.a[k], args.a[k]);
+  for (size_t k = 0; same && k < want_args.a.size(); ++k) {
+    const Json& form = want_args.a[k];
+    const void* addr = addrs ? addrs[k] : nullptr;
+    if (form.has("copy") || form.has("move")) {  // the parameter must have been copied or moved from the name
+      bool move = form.has("move");
+      std::string name = form[move ? "move" : "copy"].s;
+      const void* from = lookup(name).ptr;
+      auto it = addr ? s.constructions.find(addr) : s.constructions.end();
+      if (it == s.constructions.end() || it->second.first != move || it->second.second != from) {
+        std::string what = it == s.constructions.end() ? "isn't a copy or a move of anything"
+                           : it->second.second != from ? "was made from another object"
+                           : it->second.first          ? "was moved"
+                                                       : "was copied";
+        Json want = Json::object();
+        want.set(move ? "move" : "copy", name);
+        fail(move ? "move_mismatch" : "copy_mismatch",
+             std::string(id) + ": argument " + std::to_string(k + 1) + " " + what + ", but the recording declares a " +
+                 (move ? "move" : "copy") + " of " + name,
+             label(index), &want, &actual, caller_frames());
+      }
+      ++s.confirmed;
+    } else if (form.has("get") && lookup(form["get"].s).object) {  // an object: by identity
+      same = addr == lookup(form["get"].s).ptr;
+    } else {
+      same = argument_matches(form, args.a[k]);
+    }
+  }
   if (!same) {
     Json want = Json::object();
     want.set("fn", full_id(exp["fn"].s)).set("pargs", want_args);
     fail("argument_mismatch", std::string(id) + " expected " + want_args.dump() + ", got " + args.dump(), label(index),
          &want, &actual, caller_frames());
   }
+  s.constructions.clear();
   ++s.cursor;
   ++s.depth;
   return CallState{false, index};
@@ -794,6 +836,12 @@ Json out_played(const CallState& call, std::size_t index) {
   return v;
 }
 
+void constructed(bool move, const void* target, const void* source) {
+  State& s = st();
+  if (s.in_init || s.depth > 0 || s.top < 0) return;  // only the code under test's own, at its level
+  s.constructions[target] = {move, source};
+}
+
 void assigned(bool move, const void* target, const void* source) {
   State& s = st();
   if (s.in_init || !s.pending.active || target != s.pending.target) return;
@@ -867,6 +915,7 @@ Replay::Replay(std::function<void()> setup, std::function<void()> teardown, cons
   for (const Entry& e : map.entries) {
     if (e.id.find('(') == std::string::npos) continue;  // an assignment hook: no identifier of its own
     s.entries[e.id] = &e;
+    if (!e.new_id.empty()) s.entries[e.new_id] = &e;
     if (e.target && !e.ctor) name_function(e.target, e.id);
   }
   for (const Builder& b : map.builders) s.builders[b.id] = &b;

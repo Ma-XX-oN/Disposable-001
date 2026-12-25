@@ -234,6 +234,28 @@ CPP_STAGE3A = [
    {'status': 'FAIL', 'reason': 'result_mismatch', 'interaction': 4}, False),
 ]
 
+# Stage 3b: arguments copied or moved, pointer and smart-pointer results and
+# null, a noexcept function not written yet, and a signal crossing a hook.
+CPP_STAGE3B = [
+  ('52 Borrower surface', 'written', 'borrower', 'surface', {'status': 'PASS', 'verified': 13}, True),
+  ('53 Borrower implementation, all written', 'written', 'borrower', 'implementation',
+   {'status': 'PASS', 'verified': 33, 'real_calls': 20, 'played_back': 0, 'confirmed': 2}, True),
+  ('54 Borrower implementation, Depot a skeleton', 'depot-skeleton', 'borrower', 'implementation',
+   {'status': 'PASS', 'verified': 33, 'real_calls': 13, 'played_back': 7, 'confirmed': 2}, True),
+  ('55 Borrower implementation, open and port not written', 'open-skeleton', 'borrower', 'implementation',
+   {'status': 'PASS', 'verified': 33, 'real_calls': 17, 'played_back': 3, 'confirmed': 2}, True),
+  ('56 Borrower surface, port not written (noexcept)', 'open-skeleton', 'borrower', 'surface',
+   {'status': 'FAIL', 'reason': 'not_implemented', 'interaction': 8, 'actual.fn': 'Connection::port() const'},
+   False),
+  ('57 Borrower lends by moving', 'lend-moves', 'borrower', 'implementation',
+   {'status': 'FAIL', 'reason': 'copy_mismatch', 'interaction': 3, 'call': 1}, False),
+  ('58 Depot contract', 'written', 'depot', 'surface', {'status': 'PASS', 'verified': 11, 'checks_run': 2}, False),
+  ('59 Depot contract, find never null', 'find-wrong', 'depot', 'surface',
+   {'status': 'FAIL', 'reason': 'result_mismatch', 'interaction': 11}, False),
+  ('60 Borrower constructs a local where the recording has new', 'new-plain', 'borrower', 'implementation',
+   {'status': 'FAIL', 'reason': 'call_mismatch', 'interaction': 12, 'call': 1}, False),
+]
+
 PY_STAGE3A = [
   ('38 Keeper surface', 'written', 'keeper', 'surface', {'status': 'PASS', 'verified': 6}, True),
   ('39 Keeper implementation, all written', 'written', 'keeper', 'implementation',
@@ -259,8 +281,25 @@ PY_STAGE3A = [
    {'status': 'FAIL', 'reason': 'result_mismatch', 'interaction': 2}, False),
 ]
 
-CASES = {'python': PY_CASES + FAILURE_CASES + PY_STAGE2 + PY_STAGE3A,
-         'cpp': CPP_CASES + FAILURE_CASES + CPP_STAGE2 + CPP_STAGE3A}
+PY_STAGE3B = [
+  ('52 Borrower surface', 'written', 'borrower', 'surface', {'status': 'PASS', 'verified': 8}, True),
+  ('53 Borrower implementation, all written', 'written', 'borrower', 'implementation',
+   {'status': 'PASS', 'verified': 16, 'real_calls': 8, 'played_back': 0, 'confirmed': 1}, True),
+  ('54 Borrower implementation, Depot a skeleton', 'depot-skeleton', 'borrower', 'implementation',
+   {'status': 'PASS', 'verified': 16, 'real_calls': 2, 'played_back': 6}, True),
+  ('55 Borrower implementation, open not written', 'open-skeleton', 'borrower', 'implementation',
+   {'status': 'PASS', 'verified': 16, 'real_calls': 6, 'played_back': 2}, True),
+  ('56 Borrower surface, open not written', 'open-skeleton', 'borrower', 'surface',
+   {'status': 'FAIL', 'reason': 'not_implemented', 'interaction': 6, 'actual.fn': 'Connection.open'}, False),
+  ('57 Borrower lends its own Connection', 'lend-shares', 'borrower', 'implementation',
+   {'status': 'FAIL', 'reason': 'copy_mismatch', 'interaction': 3, 'call': 1}, False),
+  ('58 Depot contract', 'written', 'depot', 'surface', {'status': 'PASS', 'verified': 8}, False),
+  ('59 Depot contract, find never None', 'find-wrong', 'depot', 'surface',
+   {'status': 'FAIL', 'reason': 'result_mismatch', 'interaction': 8}, False),
+]
+
+CASES = {'python': PY_CASES + FAILURE_CASES + PY_STAGE2 + PY_STAGE3A + PY_STAGE3B,
+         'cpp': CPP_CASES + FAILURE_CASES + CPP_STAGE2 + CPP_STAGE3A + CPP_STAGE3B}
 
 
 def field(result, path):

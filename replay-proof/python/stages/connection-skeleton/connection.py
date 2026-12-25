@@ -19,5 +19,8 @@ class Connection:
   def close(self):
     raise replay.NotImplemented
 
+  def open(self):
+    raise replay.NotImplemented
+
   def send(self, text):
     raise replay.NotImplemented

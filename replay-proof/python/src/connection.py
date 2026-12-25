@@ -17,6 +17,9 @@ class Connection:
   def close(self):
     self._open = False
 
+  def open(self):
+    self._open = True
+
   def send(self, text):
     """Returns the number of characters sent."""
     return len(text)

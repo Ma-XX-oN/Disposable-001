@@ -33,4 +33,8 @@ bool Connection::is_open() const { return open_; }
 
 void Connection::close() { open_ = false; }
 
+void Connection::open() { open_ = true; }
+
+int Connection::port() const noexcept { return 8080; }
+
 int Connection::send(const std::string& text) { return static_cast<int>(text.size()); }

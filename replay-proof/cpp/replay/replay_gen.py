@@ -38,6 +38,12 @@ class Invalid(Exception):
 
 
 def parse(identifier):
+  if identifier.startswith('new '):  # a `new` expression: the same constructor, told apart at run time
+    f = parse(identifier[4:])
+    if not f['ctor']:
+      raise Invalid(f'{identifier!r}: only a constructor can be a new expression')
+    f['new_id'] = identifier
+    return f
   m = IDENT.match(identifier)
   if not m:
     raise Invalid(f'{identifier!r} is not a C++ function identifier this proof handles')
@@ -55,9 +61,12 @@ def pointer(f):
 
 def entry(f, hooked):
   cls_params = ', '.join([f['cls']] + f['params'])
+  if f['ctor'] and hooked:
+    plain = 'true' if f.get('plain_named', True) else 'false'
+    return (f'replay::hooked_constructor<{cls_params}>("{f["id"]}", "{f["cls"]}", '
+            f'"{f.get("new_named", "")}", {plain})')
   if f['ctor']:
-    kind = 'hooked_constructor' if hooked else 'constructor'
-    return f'replay::{kind}<{cls_params}>("{f["id"]}", "{f["cls"]}")'
+    return f'replay::constructor<{cls_params}>("{f["id"]}", "{f["cls"]}")'
   kind = 'hooked_method' if hooked else 'method'
   return f'replay::{kind}<{pointer(f)}>("{f["id"]}", "{f["cls"]}")'
 
@@ -98,6 +107,12 @@ def generate(recording, view):
         exceptions[g['id']] = f'replay::exception_ctor<{", ".join([g["cls"]] + g["params"])}>("{g["id"]}")'
       else:
         exceptions[form] = f'replay::exception_type<{form}>("{form}")'
+    if matched:  # an argument copied or moved into a by-value parameter: hook that type's constructors
+      params = parse(full(entry_['fn']))['params']
+      for k, form in enumerate(entry_.get('pargs', [])):
+        if isinstance(form, dict) and ('copy' in form or 'move' in form) and k < len(params):
+          t = params[k]
+          transfers[f'ctor {t}'] = f'replay::copy_constructors<{t}>("{t}")'
     result = entry_.get('result')
     if not isinstance(result, dict):
       return
@@ -115,6 +130,8 @@ def generate(recording, view):
 
   for rec in records:
     f = parse(full(rec['fn']))
+    if 'new_id' in f:
+      raise Invalid(f'{f["new_id"]}: a top-level record is a plain construction, never a new expression')
     top[f['id']] = f
     if f['ctor'] and 'ctor' in rec:
       classes[rec['ctor']['set']] = f['cls']
@@ -126,7 +143,11 @@ def generate(recording, view):
       entries.append(rec['result'])
     for c in entries:
       g = parse(full(c['fn']))
-      hooked[g['id']] = g
+      h = hooked.setdefault(g['id'], dict(g, plain_named=False, new_named=''))
+      if 'new_id' in g:
+        h['new_named'] = g['new_id']  # one hook serves both forms of a constructor
+      else:
+        h['plain_named'] = True
       result_parts(c, True)
       name = c.get('ctor', {}).get('set', '')
       if g['ctor'] and '.' in name:

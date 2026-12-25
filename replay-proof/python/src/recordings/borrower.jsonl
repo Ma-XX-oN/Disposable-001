@@ -1,0 +1,9 @@
+{"surface": {"run": ["python", "-m", "replay", "--surface", "borrower.py", "depot.py"]}, "implementation": {"run": ["python", "-m", "replay", "--implementation", "borrower.py", "depot.py"]}, "init": {"file": "init_proof.py", "setup": "setup()", "teardown": "teardown()"}}
+{"fn": "Depot.__init__", "ctor": {"set": "d"}}
+{"fn": "Borrower.__init__", "pargs": [{"get": "d"}], "ctor": {"set": "b"}}
+{"obj": {"get": "b"}, "fn": "Borrower.lend", "calls": [{"obj": {"get": "d"}, "fn": "Depot.give_back", "pargs": [{"copy": "b.conn"}]}]}
+{"obj": {"get": "b"}, "fn": "Borrower.look", "pargs": ["main"], "result": 4, "calls": [{"obj": {"get": "d"}, "fn": "Depot.find", "pargs": ["main"], "result": {"set": "f"}}, {"obj": {"get": "f"}, "fn": "Connection.name", "result": "main"}]}
+{"obj": {"get": "b"}, "fn": "Borrower.look", "pargs": ["none"], "result": -1, "calls": [{"obj": {"get": "d"}, "fn": "Depot.find", "pargs": ["none"], "result": null}]}
+{"obj": {"get": "b"}, "fn": "Borrower.fresh_open", "pargs": ["yo"], "result": 2, "calls": [{"obj": {"get": "d"}, "fn": "Depot.take_open", "result": {"set": "o"}}, {"obj": {"get": "o"}, "fn": "Connection.send", "pargs": ["yo"], "result": 2}]}
+{"obj": {"get": "b"}, "fn": "Borrower.reopen", "calls": [{"obj": {"get": "b.conn"}, "fn": "Connection.open"}]}
+{"obj": {"get": "b"}, "fn": "Borrower.release", "calls": [{"obj": {"get": "d"}, "fn": "Depot.give_back", "pargs": [{"get": "b.conn"}]}]}
