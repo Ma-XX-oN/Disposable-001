@@ -842,8 +842,15 @@ constexpr bool indirect_v() {
   }
 }
 
+/**
+ * A hook's parameter for a parameter of type A. A class template, not an
+ * alias: MSVC 19.52 rejects an alias template expanded over a pack in Hook's
+ * const specialization (error C3528), which 19.44 accepts.
+ */
 template <class A>
-using HookParam = std::conditional_t<indirect_v<A>(), Plain<A>&, A>;
+struct HookParamOf {
+  using type = std::conditional_t<indirect_v<A>(), Plain<A>&, A>;
+};
 
 /** The object an argument refers to: a reference's or pointer's, or a by-value parameter itself. */
 template <class A, class V>
@@ -879,18 +886,18 @@ template <auto P, class C, class R, class... A>
 struct Hook<P, R (C::*)(A...)> {
   static inline const char* id = nullptr;
 #ifdef REPLAY_MEMBER_ORIGINAL
-  static inline R (Hook::*original)(HookParam<A>...) = nullptr;
-  R call_original(HookParam<A>... a) { return (this->*original)(static_cast<HookParam<A>&&>(a)...); }
+  static inline R (Hook::*original)(typename HookParamOf<A>::type...) = nullptr;
+  R call_original(typename HookParamOf<A>::type... a) { return (this->*original)(static_cast<typename HookParamOf<A>::type&&>(a)...); }
 #else
-  static inline R (*original)(Hook*, HookParam<A>...) = nullptr;
-  R call_original(HookParam<A>... a) { return original(this, static_cast<HookParam<A>&&>(a)...); }
+  static inline R (*original)(Hook*, typename HookParamOf<A>::type...) = nullptr;
+  R call_original(typename HookParamOf<A>::type... a) { return original(this, static_cast<typename HookParamOf<A>::type&&>(a)...); }
 #endif
 
-  R replacement(HookParam<A>... a) {
+  R replacement(typename HookParamOf<A>::type... a) {
     const std::array<const void*, sizeof...(A) + 1> addrs{address_of<A>(a)..., nullptr};
     return run_hooked<R>(
         id, this, args_json(a...), addrs.data(),
-        [&]() -> R { return call_original(static_cast<HookParam<A>&&>(a)...); },
+        [&]() -> R { return call_original(static_cast<typename HookParamOf<A>::type&&>(a)...); },
         [&](const CallState& call, bool real) {
           after_params<A...>(call, real, a...);
           if (!real) destroy_played_back<A...>(a...);
@@ -902,18 +909,18 @@ template <auto P, class C, class R, class... A>
 struct Hook<P, R (C::*)(A...) const> {
   static inline const char* id = nullptr;
 #ifdef REPLAY_MEMBER_ORIGINAL
-  static inline R (Hook::*original)(HookParam<A>...) const = nullptr;
-  R call_original(HookParam<A>... a) const { return (this->*original)(static_cast<HookParam<A>&&>(a)...); }
+  static inline R (Hook::*original)(typename HookParamOf<A>::type...) const = nullptr;
+  R call_original(typename HookParamOf<A>::type... a) const { return (this->*original)(static_cast<typename HookParamOf<A>::type&&>(a)...); }
 #else
-  static inline R (*original)(const Hook*, HookParam<A>...) = nullptr;
-  R call_original(HookParam<A>... a) const { return original(this, static_cast<HookParam<A>&&>(a)...); }
+  static inline R (*original)(const Hook*, typename HookParamOf<A>::type...) = nullptr;
+  R call_original(typename HookParamOf<A>::type... a) const { return original(this, static_cast<typename HookParamOf<A>::type&&>(a)...); }
 #endif
 
-  R replacement(HookParam<A>... a) const {
+  R replacement(typename HookParamOf<A>::type... a) const {
     const std::array<const void*, sizeof...(A) + 1> addrs{address_of<A>(a)..., nullptr};
     return run_hooked<R>(
         id, this, args_json(a...), addrs.data(),
-        [&]() -> R { return call_original(static_cast<HookParam<A>&&>(a)...); },
+        [&]() -> R { return call_original(static_cast<typename HookParamOf<A>::type&&>(a)...); },
         [&](const CallState& call, bool real) {
           after_params<A...>(call, real, a...);
           if (!real) destroy_played_back<A...>(a...);
