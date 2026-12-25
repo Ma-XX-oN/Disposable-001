@@ -24,3 +24,9 @@ jobs:
           echo Visual Studio: %VS%
           call "%VS%\VC\Auxiliary\Build\vcvars64.bat" >nul
           call msvc-c3528\compile_all.bat
+      - name: Compile the repro files with the full output
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do set VS=%%i
+          call "%VS%\VC\Auxiliary\Build\vcvars64.bat" >nul
+          call msvc-c3528\repro\compile_repro.bat
