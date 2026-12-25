@@ -1,0 +1,26 @@
+name: MSVC C3528 reduction
+on:
+  push:
+    branches:
+      - experiment/msvc-c3528-*
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compile:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-2022]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile each variant
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do set VS=%%i
+          echo Visual Studio: %VS%
+          call "%VS%\VC\Auxiliary\Build\vcvars64.bat" >nul
+          call msvc-c3528\compile_all.bat
