@@ -192,8 +192,8 @@ CPP_STAGE2 = [
    {'status': 'FAIL', 'reason': 'exception_mismatch', 'interaction': 8, 'call': 1}, False),
   ('34 implementation, no exception', 'never-empty', 'client', 'implementation',
    {'status': 'FAIL', 'reason': 'missing_exception', 'interaction': 8, 'call': 1}, False),
-  ('35 implementation, set on a by-value result in calls', 'written', 'client-set', 'implementation',
-   {'status': 'ERROR', 'reason': 'invalid_recording'}, False),
+  ('35 implementation, set where the code moves', 'written', 'client-set', 'implementation',
+   {'status': 'FAIL', 'reason': 'member_mismatch', 'interaction': 3}, False),
   ('36 Pool contract, Connection skeleton', 'connection-skeleton', 'pool', 'surface',
    {'status': 'FAIL', 'reason': 'not_implemented', 'interaction': 3,
     'actual.fn': 'Connection::send(const std::string&)', 'checks_skipped': 1}, False),
@@ -202,7 +202,65 @@ CPP_STAGE2 = [
    False),
 ]
 
-CASES = {'python': PY_CASES + FAILURE_CASES + PY_STAGE2, 'cpp': CPP_CASES + FAILURE_CASES + CPP_STAGE2}
+# Stage 3a: objects returned by value bound in place, out parameters, the
+# Values forms, an exception played back by type, and `type` on a real result.
+CPP_STAGE3A = [
+  ('38 Keeper surface', 'written', 'keeper', 'surface', {'status': 'PASS', 'verified': 8}, True),
+  ('39 Keeper implementation, all written', 'written', 'keeper', 'implementation',
+   {'status': 'PASS', 'verified': 18, 'real_calls': 10, 'played_back': 0, 'checks_run': 1}, True),
+  ('40 Keeper implementation, Pool and Connection skeletons', 'pool-skeleton', 'keeper', 'implementation',
+   {'status': 'PASS', 'verified': 18, 'real_calls': 2, 'played_back': 8}, True),
+  ('41 Keeper assigns its member instead of initialising it', 'keeper-assigns', 'keeper', 'implementation',
+   {'status': 'FAIL', 'reason': 'member_mismatch', 'interaction': 2}, False),
+  # MSVC returns even a small class from a member function through a hidden
+  # pointer, so `t` is bound by address and the wrong receiver is caught; the
+  # Itanium ABIs return the Ticket in registers, so `t` is bound at its first
+  # use and the wrong Ticket shows in the result.
+  ('42 Keeper asks another Ticket for its number', 'number-wrong', 'keeper', 'implementation',
+   {'status': 'FAIL', 'reason': 'receiver_mismatch' if os.name == 'nt' else 'result_mismatch',
+    'interaction': 5, 'call': 'result'}, False),
+  ('43 Keeper, the Pool fills in the wrong name', 'fill-wrong', 'keeper', 'implementation',
+   {'status': 'FAIL', 'reason': 'out_mismatch', 'interaction': 7, 'call': 1}, False),
+  ('44 Pool out parameters', 'written', 'pool-out', 'surface', {'status': 'PASS', 'verified': 4}, False),
+  ('45 Pool out parameters, the wrong name', 'fill-wrong', 'pool-out', 'surface',
+   {'status': 'FAIL', 'reason': 'out_mismatch', 'interaction': 3}, False),
+  ('46 Meter contract', 'written', 'meter', 'surface', {'status': 'PASS', 'verified': 8}, False),
+  ('47 Gauge surface', 'written', 'gauge', 'surface', {'status': 'PASS', 'verified': 9}, False),
+  ('48 Gauge implementation, all written', 'written', 'gauge', 'implementation',
+   {'status': 'PASS', 'real_calls': 5, 'played_back': 0}, False),
+  ('49 Gauge implementation, Meter skeleton', 'meter-skeleton', 'gauge', 'implementation',
+   {'status': 'PASS', 'real_calls': 0, 'played_back': 5}, False),
+  ('50 Meter contract, ratio outside epsilon', 'meter-wrong', 'meter', 'surface',
+   {'status': 'FAIL', 'reason': 'result_mismatch', 'interaction': 4}, False),
+]
+
+PY_STAGE3A = [
+  ('38 Keeper surface', 'written', 'keeper', 'surface', {'status': 'PASS', 'verified': 6}, True),
+  ('39 Keeper implementation, all written', 'written', 'keeper', 'implementation',
+   {'status': 'PASS', 'verified': 12, 'real_calls': 6, 'played_back': 0}, True),
+  ('40 Keeper implementation, Pool and Connection skeletons', 'pool-skeleton', 'keeper', 'implementation',
+   {'status': 'PASS', 'verified': 12, 'real_calls': 0, 'played_back': 6}, True),
+  ('41 Keeper keeps a copy instead of what the Pool returned', 'keeper-assigns', 'keeper', 'implementation',
+   {'status': 'FAIL', 'reason': 'member_mismatch', 'interaction': 2}, False),
+  ('43 Keeper, the Pool fills in the wrong name', 'fill-wrong', 'keeper', 'implementation',
+   {'status': 'FAIL', 'reason': 'out_mismatch', 'interaction': 5, 'call': 1}, False),
+  ('44 Pool out parameters', 'written', 'pool-out', 'surface', {'status': 'PASS', 'verified': 3}, False),
+  ('45 Pool out parameters, the wrong name', 'fill-wrong', 'pool-out', 'surface',
+   {'status': 'FAIL', 'reason': 'out_mismatch', 'interaction': 2}, False),
+  ('46 Meter contract', 'written', 'meter', 'surface', {'status': 'PASS', 'verified': 10}, False),
+  ('47 Gauge surface', 'written', 'gauge', 'surface', {'status': 'PASS', 'verified': 12}, False),
+  ('48 Gauge implementation, all written', 'written', 'gauge', 'implementation',
+   {'status': 'PASS', 'real_calls': 8, 'played_back': 0}, False),
+  ('49 Gauge implementation, Meter skeleton', 'meter-skeleton', 'gauge', 'implementation',
+   {'status': 'PASS', 'real_calls': 0, 'played_back': 8}, False),
+  ('50 Meter contract, a list where the type says tuple', 'meter-wrong', 'meter', 'surface',
+   {'status': 'FAIL', 'reason': 'result_mismatch', 'interaction': 2}, False),
+  ('51 Pool contract, a subclass where the type says Connection', 'take-subclass', 'pool', 'surface',
+   {'status': 'FAIL', 'reason': 'result_mismatch', 'interaction': 2}, False),
+]
+
+CASES = {'python': PY_CASES + FAILURE_CASES + PY_STAGE2 + PY_STAGE3A,
+         'cpp': CPP_CASES + FAILURE_CASES + CPP_STAGE2 + CPP_STAGE3A}
 
 
 def field(result, path):

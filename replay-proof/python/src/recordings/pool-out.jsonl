@@ -1,0 +1,4 @@
+{"surface": {"run": ["python", "-m", "replay", "--surface", "pool.py"]}, "implementation": {"run": ["python", "-m", "replay", "--implementation", "pool.py"]}, "init": {"file": "init_proof.py", "setup": "setup()", "teardown": "teardown()"}}
+{"fn": "Pool.__init__", "pargs": [1], "ctor": {"set": "p"}}
+{"obj": {"get": "p"}, "fn": "Pool.fill", "pargs": [{"set": "v", "value": ["a"], "expected": ["a", "shared"]}]}
+{"obj": {"get": "p"}, "fn": "Pool.fill", "pargs": [{"set": "w", "expected": ["shared"]}]}

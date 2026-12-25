@@ -1,0 +1,10 @@
+{"surface": {"build": ["python", "build.py", "surface", "gauge.h"], "run": ["python", "run.py", "surface"]}, "implementation": {"build": ["python", "build.py", "implementation", "gauge.h"], "run": ["python", "run.py", "implementation"]}, "init": {"file": "init_proof.h", "setup": "proof_setup()", "teardown": "proof_teardown()"}, "symbol-table": {"Meter": "Meter::Meter(const std::vector<int>&)", "Gauge": "Gauge::Gauge(const Meter&)", "width": "Gauge::width() const", "unset": "Gauge::unset() const", "unbounded": "Gauge::unbounded() const", "close": "Gauge::close() const", "stretch": "Gauge::stretch() const", "values": "Meter::values() const", "mean": "Meter::mean() const", "limit": "Meter::limit() const", "ratio": "Meter::ratio() const", "span": "Meter::span(const std::vector<int>&) const"}}
+{"fn": "Meter", "pargs": [[1, 5]], "ctor": {"set": "m"}}
+{"fn": "Gauge", "pargs": [{"get": "m"}], "ctor": {"set": "g"}}
+{"obj": {"get": "g"}, "fn": "width", "result": 4, "calls": [{"obj": {"get": "m"}, "fn": "values", "result": [1, 5]}]}
+{"obj": {"get": "g"}, "fn": "unbounded", "result": true, "calls": [{"obj": {"get": "m"}, "fn": "limit", "result": {"type": "double", "expected": "Infinity"}}]}
+{"obj": {"get": "g"}, "fn": "close", "result": true, "calls": [{"obj": {"get": "m"}, "fn": "ratio", "result": {"expected": 0.3, "epsilon": 1e-9}}]}
+{"obj": {"get": "g"}, "fn": "stretch", "result": 4, "calls": [{"obj": {"get": "m"}, "fn": "span", "pargs": [[1, 5]], "result": 4}]}
+{"fn": "Meter", "pargs": [[]], "ctor": {"set": "e"}}
+{"fn": "Gauge", "pargs": [{"get": "e"}], "ctor": {"set": "h"}}
+{"obj": {"get": "h"}, "fn": "unset", "result": true, "calls": [{"obj": {"get": "e"}, "fn": "mean", "result": {"type": "double", "expected": "NaN"}}]}

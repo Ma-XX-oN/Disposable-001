@@ -20,3 +20,6 @@ class Pool:
 
   def current(self) -> Connection:
     raise replay.NotImplemented
+
+  def fill(self, names):
+    raise replay.NotImplemented

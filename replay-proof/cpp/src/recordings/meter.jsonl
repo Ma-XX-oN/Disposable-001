@@ -1,0 +1,9 @@
+{"surface": {"build": ["python", "build.py", "surface", "meter.h"], "run": ["python", "run.py", "surface"]}, "implementation": {"build": ["python", "build.py", "implementation", "meter.h"], "run": ["python", "run.py", "implementation"]}, "init": {"file": "init_proof.h", "setup": "proof_setup()", "teardown": "proof_teardown()"}, "symbol-table": {"Meter": "Meter::Meter(const std::vector<int>&)", "values": "Meter::values() const", "mean": "Meter::mean() const", "limit": "Meter::limit() const", "ratio": "Meter::ratio() const", "span": "Meter::span(const std::vector<int>&) const"}}
+{"fn": "Meter", "pargs": [[1, 5]], "ctor": {"set": "m"}}
+{"obj": {"get": "m"}, "fn": "values", "result": [1, 5]}
+{"obj": {"get": "m"}, "fn": "mean", "result": 3}
+{"obj": {"get": "m"}, "fn": "ratio", "result": {"expected": 0.3, "epsilon": 1e-9}}
+{"obj": {"get": "m"}, "fn": "limit", "result": {"type": "double", "expected": "Infinity"}}
+{"obj": {"get": "m"}, "fn": "span", "pargs": [[1, 5]], "result": 4}
+{"fn": "Meter", "pargs": [[]], "ctor": {"set": "e"}}
+{"obj": {"get": "e"}, "fn": "mean", "result": {"type": "double", "expected": "NaN"}}

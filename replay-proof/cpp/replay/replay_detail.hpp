@@ -45,9 +45,48 @@ using Plain = std::remove_cv_t<std::remove_reference_t<T>>;
 // ---- values: JSON to and from C++ --------------------------------------------
 
 /** A type with no JSON form: an object, referred to by name. */
-template <class T>
+template <class T, class Enable = void>
 struct Value {
   static constexpr bool absent = true;
+};
+
+template <class T, class = void>
+struct IsValue : std::true_type {};
+template <class T>
+struct IsValue<T, std::void_t<decltype(Value<T>::absent)>> : std::false_type {};
+
+/** Whether T has a JSON form (a value), rather than being an object. */
+template <class T>
+constexpr bool is_value_v = IsValue<Plain<T>>::value;
+
+template <>
+struct Value<double> {
+  static Json to(double v) { return Json::number(v); }
+  static bool from(const Json& j, double& out) {
+    if (!j.is_number()) return false;
+    out = j.as_double();
+    return true;
+  }
+};
+
+/** A vector of values is a JSON array. */
+template <class T>
+struct Value<std::vector<T>, std::enable_if_t<IsValue<T>::value>> {
+  static Json to(const std::vector<T>& v) {
+    Json j = Json::array();
+    for (const T& x : v) j.push(Value<T>::to(x));
+    return j;
+  }
+  static bool from(const Json& j, std::vector<T>& out) {
+    if (j.kind != Json::Array) return false;
+    out.clear();
+    for (const Json& e : j.a) {
+      T x{};
+      if (!Value<T>::from(e, x)) return false;
+      out.push_back(x);
+    }
+    return true;
+  }
 };
 
 template <>
@@ -89,15 +128,6 @@ struct Value<std::string> {
     return true;
   }
 };
-
-template <class T, class = void>
-struct IsValue : std::true_type {};
-template <class T>
-struct IsValue<T, std::void_t<decltype(Value<T>::absent)>> : std::false_type {};
-
-/** Whether T has a JSON form (a value), rather than being an object. */
-template <class T>
-constexpr bool is_value_v = IsValue<Plain<T>>::value;
 
 template <class T>
 Json to_json(const T& v) {
@@ -160,8 +190,14 @@ void* code_address(M m) {
 struct Arg {
   Json value;
   void* object = nullptr;
+  bool out_only = false;  ///< an out parameter with no `value`: it starts default-constructed
 };
 using Args = std::vector<Arg>;
+
+/** Whether a parameter of type P is an out or in/out value parameter: a non-const lvalue reference to a value. */
+template <class P>
+constexpr bool is_out_v = std::is_lvalue_reference_v<P> && !std::is_const_v<std::remove_reference_t<P>> &&
+                          is_value_v<P>;
 
 /** A parameter of type P, filled from an Arg: a value is converted, an object passed by reference. */
 template <class P>
@@ -169,6 +205,7 @@ struct Param {
   using Held = std::conditional_t<is_value_v<P>, Plain<P>, Plain<P>*>;
   static bool get(const Arg& a, Held& out) {
     if constexpr (is_value_v<P>) {
+      if (a.out_only) return true;
       return Value<Plain<P>>::from(a.value, out);
     } else {
       out = static_cast<Plain<P>*>(a.object);
@@ -207,7 +244,33 @@ struct Ret {
   bool reference = false;              ///< returned by reference: `object` is the object referred to
   bool trivial = false;                ///< trivially copyable: copied or moved with no call to hook
   const std::type_info* type = nullptr;
+  const void* slot = nullptr;          ///< by value through a hidden pointer: the caller's object
+  std::vector<Json> outs;              ///< top-level call: each out parameter's value afterwards, else null
 };
+
+/**
+ * Whether the ABI returns a T from a member function through a hidden pointer
+ * to the caller's object, rather than in registers. MSVC: always, for a class.
+ * Itanium (x86-64 System V and arm64): a type that isn't trivial for the
+ * purposes of calls, or larger than 16 bytes. (An arm64 aggregate of up to
+ * four floating-point members comes back in registers even when larger; this
+ * proof doesn't use one.)
+ */
+template <class T>
+constexpr bool returned_in_memory() {
+#if defined(_MSC_VER)
+  return true;
+#else
+  constexpr bool trivial_for_calls =
+      std::is_trivially_destructible_v<T> &&
+      (std::is_trivially_copy_constructible_v<T> || std::is_trivially_move_constructible_v<T>);
+  return !trivial_for_calls || sizeof(T) > 16;
+#endif
+}
+
+/** The type a member function returns, as a plain type: for a member declared by a result's `set`. */
+template <auto P>
+using RetOf = Plain<typename Traits<decltype(P)>::Ret>;
 
 template <class R>
 Ret ret_of(const Plain<R>& r) {
@@ -260,8 +323,23 @@ void end_real_exception(const CallState& call, const char* id, const std::type_i
 const Json& end_played_back(const CallState& call);
 /** A played-back call's value. */
 Json played_value(const CallState& call, const Json& form);
-/** A played-back call's object, built by `build`: binds it, or waits for its copy or move. */
-void played_object(const CallState& call, const Json& form, const void* object, bool reference, bool trivial);
+/**
+ * A played-back call's object, built by `build`: binds it, or waits for its
+ * copy or move. `slot` is the caller's object when it came by value through a
+ * hidden pointer.
+ */
+void played_object(const CallState& call, const Json& form, const void* object, bool reference, bool trivial,
+                   const void* slot);
+/** The recorded form of a matched call's out or in/out parameter `index`, or nullptr if it isn't one. */
+const Json* out_form(const CallState& call, std::size_t index);
+/** After a real call: checks out parameter `index` against `expected`, and binds its name. */
+void out_real(const CallState& call, std::size_t index, const Json& actual);
+/** After a played-back call: the value to write into out parameter `index` (its `expected`); binds its name. */
+Json out_played(const CallState& call, std::size_t index);
+#ifdef REPLAY_INTERCEPT
+/** intercept.cpp: the hidden pointer to the caller's object, as the running hooked call arrived with it. */
+const void* return_slot();
+#endif
 /** A copy or move assignment of a type a recording copies or moves into a name. */
 void assigned(bool move, const void* target, const void* source);
 /** Constructs a played-back object of `type` into `storage`, from the form's `value` or by `fallback`. */
@@ -329,20 +407,20 @@ void default_construct(void* storage, const char* id) {
 
 /** The object a played-back call returns (REPLAY.md "Returned objects"). */
 template <class R>
-R played_back_object(const CallState& call, const Json& form, const char* id) {
+R played_back_object(const CallState& call, const Json& form, const char* id, const void* slot) {
   using T = Plain<R>;
   if constexpr (std::is_reference_v<R>) {
-    auto slot = std::make_unique<Slot<T>>();  // Replay owns it; the code under test borrows it
-    build(slot->storage(), typeid(T), form, id, &default_construct<T>);
-    T& obj = slot->adopt();
-    keep(std::move(slot));
-    played_object(call, form, &obj, true, std::is_trivially_copyable_v<T>);
+    auto kept = std::make_unique<Slot<T>>();  // Replay owns it; the code under test borrows it
+    build(kept->storage(), typeid(T), form, id, &default_construct<T>);
+    T& obj = kept->adopt();
+    keep(std::move(kept));
+    played_object(call, form, &obj, true, std::is_trivially_copyable_v<T>, nullptr);
     return obj;
   } else {
     Slot<T> made;  // moved into the caller's return value, then destroyed
     build(made.storage(), typeid(T), form, id, &default_construct<T>);
     T& obj = made.adopt();
-    played_object(call, form, &obj, false, std::is_trivially_copyable_v<T>);
+    played_object(call, form, &obj, false, std::is_trivially_copyable_v<T>, slot);
     return std::move(obj);
   }
 }
@@ -398,6 +476,15 @@ inline SymbolMap make_map(std::vector<Entry> entries, std::vector<MemberEntry> m
   return {std::move(entries), std::move(members), std::move(builders), std::move(exceptions)};
 }
 
+/** A top-level call's out parameter as JSON afterwards; null for any other parameter. */
+template <class P, class H>
+Json out_json(const H& held) {
+  if constexpr (is_out_v<P>)
+    return to_json(held);
+  else
+    return Json();
+}
+
 template <auto P, std::size_t... I>
 Ret call_with(void* self, const Args& args, std::string& err, std::index_sequence<I...> seq) {
   using T = Traits<decltype(P)>;
@@ -410,18 +497,20 @@ Ret call_with(void* self, const Args& args, std::string& err, std::index_sequenc
   auto invoke = [&]() -> R {
     return (obj->*P)(Param<std::tuple_element_t<I, Params>>::pass(std::get<I>(held))...);
   };
+  Ret ret;
   if constexpr (std::is_void_v<R>) {
     invoke();
-    return Ret{};
   } else if constexpr (is_value_v<R> || std::is_reference_v<R>) {
     R r = invoke();
-    return ret_of<R>(r);
+    ret = ret_of<R>(r);
   } else {
     auto slot = std::make_unique<Slot<R>>();  // Replay owns it, built straight from the call
     R& made = slot->emplace(invoke);
     keep(std::move(slot));
-    return ret_of<R>(made);
+    ret = ret_of<R>(made);
   }
+  ret.outs = {out_json<std::tuple_element_t<I, Params>>(std::get<I>(held))...};
+  return ret;
 }
 
 /** A top-level method, or a function a check calls. */
@@ -544,9 +633,39 @@ MemberEntry member(const char* cls, const char* name) {
 #define REPLAY_MEMBER_ORIGINAL 1
 #endif
 
-/** One matched call: run it for real, or play it back when it raises the signal. */
-template <class R, class F>
-R run_hooked(const char* id, const void* self, const Json& args, F&& original) {
+/** After a matched call, out parameter `index`: checked when the call was real, written when played back. */
+template <class P, class V>
+void after_param(const CallState& call, std::size_t index, bool real, V& v) {
+  if constexpr (is_out_v<P>) {
+    if (!out_form(call, index)) return;
+    if (real) {
+      out_real(call, index, to_json(v));
+    } else if (!Value<Plain<P>>::from(out_played(call, index), v)) {
+      fail_error("invalid_recording", "an out parameter's expected value doesn't fit its type");
+    }
+  }
+}
+
+template <class... P, class... V>
+void after_params(const CallState& call, bool real, V&... v) {
+  std::size_t index = 0;
+  (after_param<P>(call, index++, real, v), ...);
+  (void)index;
+}
+
+/**
+ * One matched call: run it for real, or play it back when it raises the
+ * signal. `after` handles its out parameters. A class returned by value
+ * through a hidden pointer lands in the caller's object, which the hook's own
+ * copy of the result isn't unless the compiler applied NRVO, so the pointer is
+ * read as the call arrived (REPLAY.md "C++ objects and constructors").
+ */
+template <class R, class F, class G>
+R run_hooked(const char* id, const void* self, const Json& args, F&& original, G&& after) {
+  const void* slot = nullptr;
+  if constexpr (!std::is_void_v<R> && !std::is_reference_v<R> && !is_value_v<R>) {
+    if constexpr (returned_in_memory<Plain<R>>()) slot = return_slot();
+  }
   CallState call = begin_call(id, self, args, false);
   if (call.pass) return original();
   Env env;
@@ -557,12 +676,16 @@ R run_hooked(const char* id, const void* self, const Json& args, F&& original) {
       if constexpr (std::is_void_v<R>) {
         original();
         pop_env();
+        after(call, true);
         end_real(call, Ret{}, self);
         return;
       } else {
         R r = original();
         pop_env();
-        end_real(call, ret_of<R>(r), self);
+        after(call, true);
+        Ret ret = ret_of<R>(r);
+        ret.slot = slot;
+        end_real(call, ret, self);
         return r;
       }
     } catch (const std::exception& e) {
@@ -579,12 +702,13 @@ R run_hooked(const char* id, const void* self, const Json& args, F&& original) {
   pop_env();
   restore_gum(&env);
   const Json& form = end_played_back(call);
+  after(call, false);
   if constexpr (std::is_void_v<R>)
     return;
   else if constexpr (is_value_v<R>)
     return answer<R>(played_value(call, form), id);
   else
-    return played_back_object<R>(call, form, id);
+    return played_back_object<R>(call, form, id, slot);
 }
 
 template <auto P, class M = decltype(P)>
@@ -602,7 +726,8 @@ struct Hook<P, R (C::*)(A...)> {
 #endif
 
   R replacement(A... a) {
-    return run_hooked<R>(id, this, args_json(a...), [&]() -> R { return call_original(a...); });
+    return run_hooked<R>(id, this, args_json(a...), [&]() -> R { return call_original(a...); },
+                         [&](const CallState& call, bool real) { after_params<A...>(call, real, a...); });
   }
 };
 
@@ -618,7 +743,8 @@ struct Hook<P, R (C::*)(A...) const> {
 #endif
 
   R replacement(A... a) const {
-    return run_hooked<R>(id, this, args_json(a...), [&]() -> R { return call_original(a...); });
+    return run_hooked<R>(id, this, args_json(a...), [&]() -> R { return call_original(a...); },
+                         [&](const CallState& call, bool real) { after_params<A...>(call, real, a...); });
   }
 };
 

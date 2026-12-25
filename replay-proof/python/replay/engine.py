@@ -21,7 +21,9 @@ protocol; `played_back`, `real_calls`, `confirmed`, `checks_run` and
 """
 
 import builtins
+import copy
 import json
+import math
 import os
 import sys
 import typing
@@ -91,6 +93,49 @@ def same_value(expected, actual):
     return (isinstance(actual, list) and len(actual) == len(expected)
             and all(same_value(e, a) for e, a in zip(expected, actual)))
   return False
+
+
+TYPED = {'tuple': tuple, 'set': set, 'frozenset': frozenset, 'bytes': bytes, 'dict': dict, 'float': float}
+FORM_KEYS = ('set', 'get', 'copy', 'move', 'fn', 'obj')
+
+
+def is_typed(form):
+  """Whether a form is a value written with `type` or `epsilon` (REPLAY.md "Values")."""
+  return (isinstance(form, dict) and ('type' in form or 'epsilon' in form)
+          and not any(k in form for k in FORM_KEYS))
+
+
+def build_value(form, key):
+  """The Python value a form's `key` (expected or value) stands for."""
+  want = form.get(key)
+  kind = form.get('type')
+  if kind == 'tuple':
+    return tuple(want)
+  if kind in ('set', 'frozenset', 'bytes'):
+    return TYPED[kind](want)
+  if kind == 'dict':
+    return {k: v for k, v in want}
+  if kind == 'float':
+    if isinstance(want, str):
+      return {'NaN': math.nan, 'Infinity': math.inf, '-Infinity': -math.inf}[want]
+    return float(want)
+  return copy.deepcopy(want)
+
+
+def typed_matches(form, actual, key):
+  """Whether a value matches a typed form's `key`: its type exactly, then its value, or within `epsilon`."""
+  if 'epsilon' in form:
+    return (isinstance(actual, (int, float)) and not isinstance(actual, bool)
+            and abs(actual - form[key]) <= form['epsilon'])
+  kind = form['type']
+  cls = TYPED.get(kind)
+  same_type = type(actual) is cls if cls else type(actual).__name__ == kind
+  if key not in form or not same_type:
+    return same_type
+  want = build_value(form, key)
+  if kind == 'float':
+    return (math.isnan(want) and math.isnan(actual)) or actual == want
+  return actual == want if cls else same_value(want, actual)
 
 
 def jsonable(value):
@@ -274,18 +319,62 @@ class Engine:
       self.members.append((name, how))
 
   def argument(self, form):
-    """The value the harness passes for an in argument."""
+    """The value the harness passes: in, typed, or an out or in/out container it checks afterwards."""
     if isinstance(form, dict) and 'get' in form:
       return self.get(form['get'])
+    if isinstance(form, dict) and 'set' in form:  # out or in/out: a container the function fills
+      if 'value' in form:
+        return build_value(form, 'value')
+      empty = build_value(form, 'expected') if 'type' in form else form.get('expected')
+      return type(empty)() if isinstance(empty, (list, dict, set)) else None
+    if is_typed(form):
+      return build_value(form, 'value')
     return form
 
   def matches(self, form, actual):
-    """Whether an actual argument matches an in-argument form."""
+    """Whether an actual argument matches its recorded form."""
     if isinstance(form, dict) and 'get' in form:
       want = self.get(form['get'])
       return want is actual if not isinstance(want, (int, float, str, bool, type(None))) \
           else same_value(want, actual)
+    if isinstance(form, dict) and 'set' in form:  # out or in/out: only what goes in is checked here
+      if 'value' not in form:
+        return True
+      return typed_matches(form, actual, 'value') if 'type' in form else same_value(form['value'], actual)
+    if is_typed(form):
+      return typed_matches(form, actual, 'value')
     return same_value(form, actual)
+
+  def out_matches(self, form, actual):
+    """Whether an out parameter's value afterwards matches its `expected`."""
+    if 'type' in form or 'epsilon' in form:
+      return typed_matches(form, actual, 'expected')
+    return same_value(form['expected'], actual)
+
+  def check_outs(self, rec, args, call):
+    """After a real call: each out or in/out parameter against its `expected`; its name bound to it."""
+    for k, form in enumerate(rec.get('pargs', [])):
+      if isinstance(form, dict) and 'set' in form:
+        if 'expected' in form and not self.out_matches(form, args[k]):
+          self.fail('out_mismatch', f'parameter {k + 1}: expected {form["expected"]!r}, got '
+                    f'{jsonable(args[k])!r}', call, form,
+                    {'parameter': k + 1, 'value': jsonable(args[k])})
+        self.names[form['set']] = args[k]
+
+  def write_outs(self, rec, args):
+    """After a played-back call: each out or in/out parameter's `expected` written into what was passed."""
+    for k, form in enumerate(rec.get('pargs', [])):
+      if isinstance(form, dict) and 'set' in form and 'expected' in form:
+        target, value = args[k], build_value(form, 'expected')
+        if isinstance(target, list):
+          target[:] = value
+        elif isinstance(target, (dict, set)):
+          target.clear()
+          target.update(value)
+        else:
+          raise RecordingError(f'parameter {k + 1}: an out value can be written only into a list, '
+                               'dict or set')
+        self.names[form['set']] = target
 
   def check_result(self, form, actual, call, check=None):
     """Check what a real call returned against its result form; bind, copy, check."""
@@ -298,10 +387,10 @@ class Engine:
                   f'got {jsonable(actual)!r}', call, form, got, check=check)
       return
     if isinstance(form, dict) and ('set' in form or 'copy' in form):
-      if 'expected' in form and not same_value(form['expected'], actual):
+      if 'expected' in form and not self.out_matches(form, actual):
         self.fail('result_mismatch', f'expected {form["expected"]!r}, got {jsonable(actual)!r}',
                   call, form, got, check=check)
-      if 'type' in form and type(actual) is not self.class_named(form['type']):
+      if 'type' in form and 'expected' not in form and type(actual) is not self.class_named(form['type']):
         self.fail('result_mismatch', f'expected a {form["type"]}, got a {type(actual).__name__}',
                   call, form, got, check=check)
       if 'set' in form:
@@ -310,7 +399,7 @@ class Engine:
         self.copied(form['copy'], actual, call)
       self.run_checks(form, actual, call)
       return
-    if not same_value(form, actual):
+    if not (typed_matches(form, actual, 'expected') if is_typed(form) else same_value(form, actual)):
       self.fail('result_mismatch', f'expected {form!r}, got {jsonable(actual)!r}',
                 call, form, got, check=check)
 
@@ -362,9 +451,11 @@ class Engine:
       return None
     if isinstance(form, dict) and 'get' in form:
       return self.get(form['get'])
+    if is_typed(form):
+      return build_value(form, 'expected')
     if isinstance(form, dict) and ('set' in form or 'copy' in form):
       if 'expected' in form:
-        value = form['expected']
+        value = build_value(form, 'expected')
       else:
         cls = self.class_named(form['type']) if 'type' in form else self.return_class(original)
         if cls is None:
@@ -447,6 +538,7 @@ class Engine:
       self.verified += 1
       if 'exception' in exp:
         raise self.played_back_exception(exp) from None
+      self.write_outs(exp, args)
       value = self.played_back_value(exp.get('result', MISSING), original, label)
       if index == self.result_call:
         self.result_value = value
@@ -468,6 +560,7 @@ class Engine:
     if 'exception' in exp:
       self.fail('missing_exception', f'{fid} returned {jsonable(result)!r} instead of raising',
                 label, {'exception': exp['exception']}, {'result': jsonable(result)})
+    self.check_outs(exp, args, label)
     if ctor:
       self.bind(exp['ctor']['set'], obj, 'its constructor built')
     else:
@@ -519,6 +612,8 @@ class Engine:
       label = 'result' if self.cursor == self.result_call else self.cursor + 1
       self.fail('missing_call', f'{missing["fn"]} was never called', label, missing,
                 None, [])
+    if raised is None:
+      self.check_outs(rec, args, None)
     if 'exception' in rec:
       if raised is None:
         self.fail('missing_exception', f'{rec["fn"]} returned {jsonable(actual)!r} instead '

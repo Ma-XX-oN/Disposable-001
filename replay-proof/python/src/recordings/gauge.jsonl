@@ -1,0 +1,13 @@
+{"surface": {"run": ["python", "-m", "replay", "--surface", "gauge.py", "meter.py"]}, "implementation": {"run": ["python", "-m", "replay", "--implementation", "gauge.py", "meter.py"]}, "init": {"file": "init_proof.py", "setup": "setup()", "teardown": "teardown()"}}
+{"fn": "Meter.__init__", "pargs": [[1, 5]], "ctor": {"set": "m"}}
+{"fn": "Gauge.__init__", "pargs": [{"get": "m"}], "ctor": {"set": "g"}}
+{"obj": {"get": "g"}, "fn": "Gauge.width", "result": 4, "calls": [{"obj": {"get": "m"}, "fn": "Meter.bounds", "result": {"type": "tuple", "expected": [1, 5]}}]}
+{"obj": {"get": "g"}, "fn": "Gauge.flagged", "result": true, "calls": [{"obj": {"get": "m"}, "fn": "Meter.tags", "result": {"type": "set", "expected": ["high", "low"]}}]}
+{"obj": {"get": "g"}, "fn": "Gauge.first", "result": 1, "calls": [{"obj": {"get": "m"}, "fn": "Meter.raw", "result": {"type": "bytes", "expected": [1, 5]}}]}
+{"obj": {"get": "g"}, "fn": "Gauge.second", "result": 5, "calls": [{"obj": {"get": "m"}, "fn": "Meter.by_index", "result": {"type": "dict", "expected": [[0, 1], [1, 5]]}}]}
+{"obj": {"get": "g"}, "fn": "Gauge.unbounded", "result": true, "calls": [{"obj": {"get": "m"}, "fn": "Meter.limit", "result": {"type": "float", "expected": "Infinity"}}]}
+{"obj": {"get": "g"}, "fn": "Gauge.close", "result": true, "calls": [{"obj": {"get": "m"}, "fn": "Meter.ratio", "result": {"expected": 0.3, "epsilon": 1e-9}}]}
+{"obj": {"get": "g"}, "fn": "Gauge.stretch", "result": 4, "calls": [{"obj": {"get": "m"}, "fn": "Meter.span", "pargs": [{"type": "tuple", "value": [1, 5]}], "result": 4}]}
+{"fn": "Meter.__init__", "pargs": [[]], "ctor": {"set": "e"}}
+{"fn": "Gauge.__init__", "pargs": [{"get": "e"}], "ctor": {"set": "h"}}
+{"obj": {"get": "h"}, "fn": "Gauge.unset", "result": true, "calls": [{"obj": {"get": "e"}, "fn": "Meter.mean", "result": {"type": "float", "expected": "NaN"}}]}

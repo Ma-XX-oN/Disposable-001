@@ -24,3 +24,7 @@ class Pool:
   def current(self) -> Connection:
     """The shared Connection, which callers copy rather than keep."""
     return self._shared
+
+  def fill(self, names):
+    """Appends the shared Connection's name to `names`."""
+    names.append(self._shared.name())

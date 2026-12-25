@@ -1,0 +1,11 @@
+{"surface": {"run": ["python", "-m", "replay", "--surface", "meter.py"]}, "implementation": {"run": ["python", "-m", "replay", "--implementation", "meter.py"]}, "init": {"file": "init_proof.py", "setup": "setup()", "teardown": "teardown()"}}
+{"fn": "Meter.__init__", "pargs": [[1, 5]], "ctor": {"set": "m"}}
+{"obj": {"get": "m"}, "fn": "Meter.bounds", "result": {"type": "tuple", "expected": [1, 5]}}
+{"obj": {"get": "m"}, "fn": "Meter.tags", "result": {"type": "set", "expected": ["high", "low"]}}
+{"obj": {"get": "m"}, "fn": "Meter.raw", "result": {"type": "bytes", "expected": [1, 5]}}
+{"obj": {"get": "m"}, "fn": "Meter.by_index", "result": {"type": "dict", "expected": [[0, 1], [1, 5]]}}
+{"obj": {"get": "m"}, "fn": "Meter.ratio", "result": {"expected": 0.3, "epsilon": 1e-9}}
+{"obj": {"get": "m"}, "fn": "Meter.limit", "result": {"type": "float", "expected": "Infinity"}}
+{"obj": {"get": "m"}, "fn": "Meter.span", "pargs": [{"type": "tuple", "value": [1, 5]}], "result": 4}
+{"fn": "Meter.__init__", "pargs": [[]], "ctor": {"set": "e"}}
+{"obj": {"get": "e"}, "fn": "Meter.mean", "result": {"type": "float", "expected": "NaN"}}

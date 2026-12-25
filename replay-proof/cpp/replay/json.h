@@ -1,8 +1,9 @@
-// Minimal JSON for Replay's C++ proof: null, bool, integer, string, array and
-// object.  Enough to read recordings and write result files.
+// Minimal JSON for Replay's C++ proof: null, bool, integer, floating point,
+// string, array and object.  Enough to read recordings and write result files.
 
 #pragma once
 
+#include <cmath>
 #include <cstdio>
 #include <map>
 #include <stdexcept>
@@ -12,11 +13,12 @@
 /** A JSON value. */
 struct Json {
   /** The value's kind. */
-  enum Kind { Null, Bool, Int, String, Array, Object };
+  enum Kind { Null, Bool, Int, Double, String, Array, Object };
 
   Kind kind = Null;
   bool b = false;
   long long i = 0;
+  double d = 0;
   std::string s;
   std::vector<Json> a;
   std::map<std::string, Json> o;
@@ -29,6 +31,12 @@ struct Json {
 
   /** @return A boolean value. */
   static Json boolean(bool v) { Json j; j.kind = Bool; j.b = v; return j; }
+  /** @return A floating-point value. */
+  static Json number(double v) { Json j; j.kind = Double; j.d = v; return j; }
+  /** @return Whether this is a number, integer or floating point. */
+  bool is_number() const { return kind == Int || kind == Double; }
+  /** @return The number as a double. */
+  double as_double() const { return kind == Int ? static_cast<double>(i) : d; }
   /** @return An empty array. */
   static Json array() { Json j; j.kind = Array; return j; }
   /** @return An empty object. */
@@ -51,7 +59,8 @@ struct Json {
   Json& push(Json v) { kind = Array; a.push_back(std::move(v)); return *this; }
 
   bool operator==(const Json& r) const {
-    return kind == r.kind && b == r.b && i == r.i && s == r.s && a == r.a && o == r.o;
+    return kind == r.kind && b == r.b && i == r.i && (kind != Double || d == r.d) && s == r.s && a == r.a &&
+           o == r.o;
   }
   bool operator!=(const Json& r) const { return !(*this == r); }
 
@@ -61,6 +70,16 @@ struct Json {
       case Null: return "null";
       case Bool: return b ? "true" : "false";
       case Int: return std::to_string(i);
+      case Double: {
+        if (std::isnan(d)) return "\"NaN\"";  // JSON has no NaN or infinity: written as Replay's forms are
+        if (std::isinf(d)) return d > 0 ? "\"Infinity\"" : "\"-Infinity\"";
+        char buf[32];
+        for (int digits = 15; digits <= 17; ++digits) {  // the shortest form that reads back exactly
+          std::snprintf(buf, sizeof buf, "%.*g", digits, d);
+          if (std::stod(buf) == d) break;
+        }
+        return buf;
+      }
       case String: return quote(s);
       case Array: {
         std::string out = "[";
@@ -148,6 +167,13 @@ private:
     if (t[p] == '-') ++p;
     while (p < t.size() && t[p] >= '0' && t[p] <= '9') ++p;
     if (p == start) throw std::runtime_error("unexpected character in JSON");
+    bool fraction = false;
+    while (p < t.size() && (t[p] == '.' || t[p] == 'e' || t[p] == 'E' || t[p] == '+' || t[p] == '-' ||
+                            (t[p] >= '0' && t[p] <= '9'))) {
+      fraction = true;
+      ++p;
+    }
+    if (fraction) return number(std::stod(t.substr(start, p - start)));
     return Json(std::stoll(t.substr(start, p - start)));
   }
 

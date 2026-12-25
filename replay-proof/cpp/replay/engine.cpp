@@ -37,6 +37,7 @@ const bool kImplementation = false;
 struct Name {
   bool object = false;
   const void* ptr = nullptr;  // an object
+  bool first_use = false;     // an object returned in registers: bound to the receiver of the first call on it
   Json value;                 // a value
   std::string cls;            // the object's class, for its dotted names
 };
@@ -71,7 +72,7 @@ struct State {
   size_t cursor = 0;
   int result_call = -1;
   Json result_value;
-  std::vector<std::string> members;  // dotted names a constructor bound in this record
+  std::vector<std::pair<std::string, std::string>> members;  // dotted names bound in this record, and how
   Pending pending;
   long long verified = 0, played_back = 0, real_calls = 0;
   long long confirmed = 0, checks_run = 0, checks_skipped = 0;
@@ -179,26 +180,67 @@ Json label(int index) {
   return index == st().result_call ? Json("result") : Json(index + 1);
 }
 
-const Name& lookup(const std::string& name) {
+Name& lookup(const std::string& name) {
   auto it = st().names.find(name);
   if (it == st().names.end()) fail_error("invalid_recording", name + " is used before it is bound");
   return it->second;
 }
 
-/** A recorded in-argument of a matched call, as the value it stands for. */
-Json argument(const Json& form) {
+/** Whether a form is a value written with `type` or `epsilon` (REPLAY.md "Values"). */
+bool typed_form(const Json& form) {
+  return form.kind == Json::Object && (form.has("type") || form.has("epsilon")) && !form.has("set") &&
+         !form.has("get") && !form.has("copy") && !form.has("move");
+}
+
+/** The value a form's `key` (expected or value) stands for: NaN and the infinities written as strings. */
+Json typed_value(const Json& form, const char* key) {
+  const Json& v = form[key];
+  std::string type = form["type"].s;
+  if ((type == "double" || type == "float") && v.kind == Json::String) {
+    if (v.s == "NaN") return Json::number(std::nan(""));
+    if (v.s == "Infinity") return Json::number(HUGE_VAL);
+    if (v.s == "-Infinity") return Json::number(-HUGE_VAL);
+  }
+  return v;
+}
+
+/** Exact comparison of a recorded value with an actual one; numbers compare as numbers. */
+bool same_value(const Json& want, const Json& actual) {
+  if (want.is_number() && actual.is_number()) {
+    if (want.kind == Json::Double || actual.kind == Json::Double) {
+      double w = want.as_double(), a = actual.as_double();
+      return (std::isnan(w) && std::isnan(a)) || w == a;  // NaN only from a typed form
+    }
+    return want.i == actual.i;
+  }
+  if (want.kind == Json::Array && actual.kind == Json::Array) {
+    if (want.a.size() != actual.a.size()) return false;
+    for (size_t k = 0; k < want.a.size(); ++k)
+      if (!same_value(want.a[k], actual.a[k])) return false;
+    return true;
+  }
+  return want == actual;
+}
+
+/** Whether an actual value matches a form's `key` (expected or value): plain, typed, or within `epsilon`. */
+bool matches(const Json& form, const Json& actual, const char* key) {
+  if (!typed_form(form) && !(form.kind == Json::Object && form.has("set"))) return same_value(form, actual);
+  if (!form.has(key)) return true;  // the type alone, which the signature fixes in C++
+  if (form.has("epsilon"))
+    return actual.is_number() && form[key].is_number() &&
+           std::fabs(actual.as_double() - form[key].as_double()) <= form["epsilon"].as_double();
+  return same_value(typed_value(form, key), actual);
+}
+
+/** Whether a matched call's actual argument matches its recorded form. */
+bool argument_matches(const Json& form, const Json& actual) {
   if (form.has("get")) {
     const Name& n = lookup(form["get"].s);
     if (n.object) fail_error("invalid_recording", form["get"].s + " is an object; matched calls pass values only so far");
-    return n.value;
+    return same_value(n.value, actual);
   }
-  return form;
-}
-
-Json arguments(const Json& forms) {
-  Json out = Json::array();
-  for (const Json& f : forms.a) out.push(argument(f));
-  return out;
+  if (form.kind == Json::Object && form.has("set")) return matches(form, actual, "value");  // out or in/out
+  return typed_form(form) ? matches(form, actual, "value") : same_value(form, actual);
 }
 
 /** The arguments Replay itself passes: values, or objects bound to names. */
@@ -212,6 +254,13 @@ Args call_args(const Json& forms) {
         a.object = const_cast<void*>(n.ptr);
       else
         a.value = n.value;
+    } else if (f.has("set")) {  // out or in/out: starts as its value, or default-constructed
+      if (f.has("value"))
+        a.value = typed_value(f, "value");
+      else
+        a.out_only = true;
+    } else if (typed_form(f)) {
+      a.value = typed_value(f, "value");
     } else {
       a.value = f;
     }
@@ -323,7 +372,7 @@ void check_result(const Json* form, const Ret& actual, const Json& call) {
       run_checks(*form, actual.object, (*form)["set"].s, call);
       return;
     }
-    if (form->has("expected") && (*form)["expected"] != actual.value)
+    if (!matches(*form, actual.value, "expected"))
       fail("result_mismatch", "expected " + (*form)["expected"].dump() + ", got " + actual.value.dump(), call, form, &got,
            Json::array());
     bind_value((*form)["set"].s, actual.value);
@@ -331,7 +380,7 @@ void check_result(const Json* form, const Ret& actual, const Json& call) {
   }
   if (form->has("copy") || form->has("move"))
     fail_error("invalid_recording", "a top-level call's result is Replay's own; it's bound with set, not copied or moved");
-  if (actual.object || *form != actual.value)
+  if (actual.object || !matches(*form, actual.value, "expected"))
     fail("result_mismatch", "expected " + form->dump() + ", got " + result_json(actual).dump(), call, form, &got,
          Json::array());
 }
@@ -341,11 +390,45 @@ Json played_back_value(const Json* form) {
   if (!form || form->kind == Json::Null) return Json();
   if (form->has("get")) return lookup((*form)["get"].s).value;
   if (form->has("set")) {
-    Json v = (*form)["expected"];
+    Json v = typed_value(*form, "expected");
     bind_value((*form)["set"].s, v);
     return v;
   }
+  if (typed_form(*form)) return typed_value(*form, "expected");
   return *form;
+}
+
+/** Binds a name to an object a hooked call returned by value: the caller's object, or at its first use. */
+void bind_returned(const std::string& name, const void* slot) {
+  if (slot) {
+    bind_object(name, slot, "");
+  } else {
+    Name n;  // returned in registers: no address names it (REPLAY.md "C++ objects and constructors")
+    n.object = true;
+    n.first_use = true;
+    st().names[name] = n;
+  }
+  if (name.find('.') != std::string::npos) st().members.push_back({name, "the call returned"});
+}
+
+/** The recorded form of out parameter `index` of the matched call `index` of this record, or nullptr. */
+const Json* out_form_at(const Json& rec, std::size_t index) {
+  const Json& pargs = rec["pargs"];
+  if (index >= pargs.a.size()) return nullptr;
+  const Json& f = pargs.a[index];
+  return f.kind == Json::Object && f.has("set") ? &f : nullptr;
+}
+
+/** An out parameter's value after a real call: checked against `expected`, then bound to its name. */
+void check_out(const Json& form, std::size_t index, const Json& actual, const Json& call, const Json& frames) {
+  if (form.has("expected") && !matches(form, actual, "expected")) {
+    Json got = Json::object();
+    got.set("parameter", static_cast<int>(index + 1)).set("value", actual);
+    fail("out_mismatch",
+         "parameter " + std::to_string(index + 1) + ": expected " + form["expected"].dump() + ", got " + actual.dump(),
+         call, &form, &got, frames);
+  }
+  bind_value(form["set"].s, actual);
 }
 
 [[noreturn]] void unconfirmed() {
@@ -374,14 +457,6 @@ void transfer(const CallState& call, const Json& form, const void* object, bool 
   }
   if (s.pending.active) unconfirmed();
   s.pending = Pending{true, move, name, target.ptr, reference ? object : nullptr, &form, call.index, real};
-}
-
-/** A by-value object a hooked call returns lands where the caller put its return value, which the hook can't see. */
-[[noreturn]] void by_value_set(const CallState& call) {
-  const Json& exp = *st().expected[static_cast<size_t>(call.index)];
-  fail_error("invalid_recording", full_id(exp["fn"].s) +
-                                      ": binding a by-value object returned in calls with set needs its caller's "
-                                      "return slot, which this proof doesn't find yet; copy or move it into a name");
 }
 
 void check_exception(const Json& rec, const std::type_info& type, const std::string& what, const Json& call,
@@ -479,6 +554,9 @@ void run_record(int index) {
          nullptr, Json::array());
   }
   if (s.pending.active) unconfirmed();
+  if (!thrown_type)
+    for (size_t k = 0; k < actual.outs.size(); ++k)
+      if (const Json* out = out_form_at(rec, k)) check_out(*out, k, actual.outs[k], Json(), Json::array());
   if (rec.has("exception")) {
     if (!thrown_type) {
       Json got = Json::object();
@@ -503,7 +581,8 @@ void run_record(int index) {
   } else {
     check_result(&result_form, actual, Json());
   }
-  for (const std::string& name : s.members) {
+  for (const auto& bound : s.members) {
+    const std::string& name = bound.first;
     size_t dot = name.find('.');
     std::string owner_name = name.substr(0, dot);
     const Name& owner = lookup(owner_name);
@@ -512,10 +591,16 @@ void run_record(int index) {
     for (const MemberEntry& me : s.map->members)
       if (me.cls == owner.cls && me.member == member) m = &me;
     if (!m) fail_error("unknown_name", name + ": " + owner.cls + " has no member " + member + " in the generated map");
-    if (m->address(owner.ptr) != lookup(name).ptr) {
+    Name& n = lookup(name);
+    if (n.first_use) {  // returned in registers and not used yet: the member is where it went
+      n.ptr = m->address(owner.ptr);
+      n.first_use = false;
+      continue;
+    }
+    if (m->address(owner.ptr) != n.ptr) {
       Json want = Json::object();
       want.set("member", name);
-      fail("member_mismatch", name + " is not the object its constructor built", Json(), &want, nullptr, Json::array());
+      fail("member_mismatch", name + " is not the object " + bound.second, Json(), &want, nullptr, Json::array());
     }
   }
   ++s.verified;
@@ -578,13 +663,19 @@ CallState begin_call(const char* id, const void* self, const Json& args, bool ct
     fail("call_mismatch", "expected " + full_id(exp["fn"].s) + ", got " + id, label(index), &exp, &actual,
          caller_frames());
   if (!ctor) {
-    const Name& want = lookup(exp["obj"]["get"].s);
-    if (!want.object || want.ptr != self)
+    Name& want = lookup(exp["obj"]["get"].s);
+    if (want.object && want.first_use) {  // returned in registers: the first call on it says where it is
+      want.ptr = self;
+      want.first_use = false;
+    } else if (!want.object || want.ptr != self) {
       fail("receiver_mismatch", std::string(id) + " was called on another object", label(index), &exp, &actual,
            caller_frames());
+    }
   }
-  Json want_args = arguments(exp.has("pargs") ? exp["pargs"] : Json::array());
-  if (want_args != args) {
+  const Json& want_args = exp["pargs"];
+  bool same = want_args.a.size() == args.a.size();
+  for (size_t k = 0; same && k < want_args.a.size(); ++k) same = argument_matches(want_args.a[k], args.a[k]);
+  if (!same) {
     Json want = Json::object();
     want.set("fn", full_id(exp["fn"].s)).set("pargs", want_args);
     fail("argument_mismatch", std::string(id) + " expected " + want_args.dump() + ", got " + args.dump(), label(index),
@@ -609,13 +700,16 @@ void end_real(const CallState& call, const Ret& result, const void* self) {
   if (exp.has("ctor")) {
     std::string name = exp["ctor"]["set"].s;
     bind_object(name, self, entry_for(exp["fn"].s).cls);
-    if (name.find('.') != std::string::npos) s.members.push_back(name);
+    if (name.find('.') != std::string::npos) s.members.push_back({name, "its constructor built"});
   } else {
     const Json* form = exp.has("result") ? &exp["result"] : nullptr;
     if (form && (form->has("copy") || form->has("move"))) {
       transfer(call, *form, result.object, result.reference, result.trivial, true);
+    } else if (form && form->has("set") && result.object && !result.reference) {
+      // By value: the name is the caller's object; checks run on the hook's copy of the result, its equal.
+      bind_returned((*form)["set"].s, result.slot);
+      run_checks(*form, result.object, (*form)["set"].s, label(call.index));
     } else {
-      if (form && form->has("set") && result.object && !result.reference) by_value_set(call);
       check_result(form, result, label(call.index));
     }
   }
@@ -671,15 +765,33 @@ Json played_value(const CallState& call, const Json& form) {
   return v;
 }
 
-void played_object(const CallState& call, const Json& form, const void* object, bool reference, bool trivial) {
+void played_object(const CallState& call, const Json& form, const void* object, bool reference, bool trivial,
+                   const void* slot) {
   if (form.has("copy") || form.has("move")) {
     transfer(call, form, object, reference, trivial, false);
     return;
   }
   if (form.has("set")) {
-    if (!reference) by_value_set(call);
-    bind_object(form["set"].s, object, "");
+    if (reference)
+      bind_object(form["set"].s, object, "");
+    else
+      bind_returned(form["set"].s, slot);
   }
+}
+
+const Json* out_form(const CallState& call, std::size_t index) {
+  return out_form_at(*st().expected[static_cast<size_t>(call.index)], index);
+}
+
+void out_real(const CallState& call, std::size_t index, const Json& actual) {
+  check_out(*out_form(call, index), index, actual, label(call.index), caller_frames());
+}
+
+Json out_played(const CallState& call, std::size_t index) {
+  const Json& form = *out_form(call, index);
+  Json v = typed_value(form, "expected");
+  bind_value(form["set"].s, v);
+  return v;
 }
 
 void assigned(bool move, const void* target, const void* source) {

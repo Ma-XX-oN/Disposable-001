@@ -1,4 +1,4 @@
-# Replay proof: the current design, stages 1 and 2
+# Replay proof: the current design, stages 1, 2 and 3a
 
 A throwaway experiment for RepoWorkflow's
 [REPLAY.md](https://github.com/Ma-XX-oN/RepoWorkflow/blob/fix-csv-ticket-state/REPLAY.md):
@@ -27,6 +27,18 @@ Stage 2 covers a Client on a Pool of Connections, from REPLAY.md's examples:
   by reference;
 - expected exceptions, real and played back, and a trivially copyable type
   (C++'s Ticket), which is moved with no call to hook.
+
+Stage 3a covers a Keeper, a Meter and a Gauge:
+
+- `set` on an object a hooked call returns by value: in C++ the caller's
+  object, from the hidden pointer the call arrived with, or, for a type
+  returned in registers, the receiver of the first call on it;
+- out and in/out parameters, at the top level and in `calls`, checked after a
+  real call and written into when played back;
+- the Values forms: Python's tuple, set, bytes, a dict with integer keys,
+  NaN, infinity and `epsilon`; C++'s `double` and `std::vector`;
+- a C++ exception played back by its type alone, and Python's `type` checked
+  on a real result.
 
 Each case lays one code state (`<lang>/stages/<state>/`) over the code under
 test (`<lang>/src/`) in a fresh working copy and runs one recording in one
@@ -68,8 +80,22 @@ view:
 | 32 | attach-wrong | client | implementation | FAIL `copy_mismatch`, interaction 5, call 1 |
 | 33 | empty-wrong | client | implementation | FAIL `exception_mismatch`, interaction 8, call 1 |
 | 34 | never-empty | client | implementation | FAIL `missing_exception`, interaction 8, call 1 |
-| 35 | written | client-move (Python), client-set (C++) | implementation | ERROR `invalid_recording`: a move in Python; `set` on a by-value result in `calls`, not handled yet |
+| 35 | written | client-move (Python), client-set (C++) | implementation | Python: ERROR `invalid_recording`, a move. C++: FAIL `member_mismatch`, interaction 3, since `connect()` moves where the recording says `set` |
 | 36 | connection-skeleton | pool | surface | FAIL `not_implemented`, `actual.fn` the Connection's send, named as the recording names it (C++: `std::string`, not its demangled spelling); the check skipped |
 | 37 | connect-skeleton | client | surface | FAIL `not_implemented`, `actual.fn` the Client's connect (C++: without GCC's `[abi:cxx11]` tag) |
+| 38 | written | keeper | surface | PASS |
+| 39 | written | keeper | implementation | PASS, every call real: a member and locals bound in place, out parameters checked |
+| 40 | pool-skeleton | keeper | implementation | PASS, played back: objects returned by value bound, out parameters written, an exception by type (C++) |
+| 41 | keeper-assigns | keeper | implementation | FAIL `member_mismatch`, interaction 2: the member isn't the object returned |
+| 42 | number-wrong | keeper | implementation | C++ only: FAIL, interaction 5, `call: "result"`: `receiver_mismatch` with MSVC (bound by address), `result_mismatch` elsewhere (bound at first use) |
+| 43 | fill-wrong | keeper | implementation | FAIL `out_mismatch`, `call: 1` |
+| 44 | written | pool-out | surface | PASS: out parameters at the top level |
+| 45 | fill-wrong | pool-out | surface | FAIL `out_mismatch` |
+| 46 | written | meter | surface | PASS: the Values forms |
+| 47 | written | gauge | surface | PASS |
+| 48 | written | gauge | implementation | PASS, every call real |
+| 49 | meter-skeleton | gauge | implementation | PASS, typed values played back |
+| 50 | meter-wrong | meter | surface | FAIL `result_mismatch`: Python a list where the type says tuple, C++ a ratio outside `epsilon` |
+| 51 | take-subclass | pool | surface | Python only: FAIL `result_mismatch`, a subclass where `type` says Connection |
 
 Run one language: `python run_cases.py <python|cpp>`.

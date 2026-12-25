@@ -103,6 +103,23 @@ std::string install_hooks(const SymbolMap& map) {
   return failures;
 }
 
+const void* return_slot() {
+  GumInvocationContext* ic = gum_interceptor_get_current_invocation();
+  if (!ic) return nullptr;
+  const GumCpuContext* cpu = ic->cpu_context;  // the registers as the call arrived
+#if defined(__x86_64__) || defined(_M_X64)
+#ifdef _WIN32
+  return reinterpret_cast<const void*>(cpu->rdx);  // a member function: `this` in rcx, the pointer second
+#else
+  return reinterpret_cast<const void*>(cpu->rdi);  // System V: the pointer comes first, before `this`
+#endif
+#elif defined(__aarch64__)
+  return reinterpret_cast<const void*>(cpu->x[8]);  // AAPCS64: the indirect result register
+#else
+  return nullptr;  // untested ABI (Windows on arm64 passes it elsewhere for a member function): bound at first use
+#endif
+}
+
 Json caller_frames() {
   Json frames = Json::array();
   GumInvocationContext* ic = gum_interceptor_get_current_invocation();

@@ -1,0 +1,5 @@
+{"surface": {"build": ["python", "build.py", "surface", "pool.h"], "run": ["python", "run.py", "surface"]}, "implementation": {"build": ["python", "build.py", "implementation", "pool.h"], "run": ["python", "run.py", "implementation"]}, "init": {"file": "init_proof.h", "setup": "proof_setup()", "teardown": "proof_teardown()"}, "symbol-table": {"Pool": "Pool::Pool(int)", "size": "Pool::size(int&) const", "fill": "Pool::fill(std::vector<std::string>&) const"}}
+{"fn": "Pool", "pargs": [1], "ctor": {"set": "p"}}
+{"obj": {"get": "p"}, "fn": "size", "pargs": [{"set": "n", "expected": 1}]}
+{"obj": {"get": "p"}, "fn": "fill", "pargs": [{"set": "v", "value": ["a"], "expected": ["a", "shared"]}]}
+{"obj": {"get": "p"}, "fn": "fill", "pargs": [{"set": "w", "expected": ["shared"]}]}

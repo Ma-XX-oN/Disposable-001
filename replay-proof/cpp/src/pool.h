@@ -4,6 +4,7 @@
 
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 #include "connection.h"
 #include "ticket.h"
@@ -11,6 +12,8 @@
 /** Pool::take found no connection left. */
 class PoolEmpty : public std::runtime_error {
  public:
+  /** "pool is empty". */
+  PoolEmpty();
   /** @param what Why. */
   explicit PoolEmpty(const std::string& what);
 };
@@ -29,6 +32,12 @@ class Pool {
 
   /** @return The next Ticket, from 7. */
   Ticket ticket();
+
+  /** @param n Set to how many Connections take() has left. */
+  void size(int& n) const;
+
+  /** @param names The shared Connection's name is appended. */
+  void fill(std::vector<std::string>& names) const;
 
  private:
   int left_;

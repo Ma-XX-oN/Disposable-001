@@ -1,0 +1,7 @@
+{"surface": {"run": ["python", "-m", "replay", "--surface", "keeper.py"]}, "implementation": {"run": ["python", "-m", "replay", "--implementation", "keeper.py"]}, "init": {"file": "init_proof.py", "setup": "setup()", "teardown": "teardown()"}}
+{"fn": "Pool.__init__", "pargs": [2], "ctor": {"set": "p"}}
+{"fn": "Keeper.__init__", "pargs": [{"get": "p"}], "ctor": {"set": "k"}, "calls": [{"obj": {"get": "p"}, "fn": "Pool.take", "result": {"set": "k.conn", "check": [{"obj": {"get": "k.conn"}, "fn": "Connection.is_open", "result": true}]}}]}
+{"obj": {"get": "k"}, "fn": "Keeper.say", "pargs": ["hi"], "result": 2, "calls": [{"obj": {"get": "k.conn"}, "fn": "Connection.send", "pargs": ["hi"], "result": 2}]}
+{"obj": {"get": "k"}, "fn": "Keeper.fresh", "pargs": ["yo"], "result": 2, "calls": [{"obj": {"get": "p"}, "fn": "Pool.take", "result": {"set": "x"}}, {"obj": {"get": "x"}, "fn": "Connection.send", "pargs": ["yo"], "result": 2}]}
+{"obj": {"get": "k"}, "fn": "Keeper.report", "result": "keeper,shared", "calls": [{"obj": {"get": "p"}, "fn": "Pool.fill", "pargs": [{"set": "v", "value": ["keeper"], "expected": ["keeper", "shared"]}]}]}
+{"obj": {"get": "k"}, "fn": "Keeper.try_take", "result": "pool is empty", "calls": [{"obj": {"get": "p"}, "fn": "Pool.take", "exception": "PoolEmpty", "msg": "pool is empty"}]}
