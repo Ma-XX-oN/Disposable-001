@@ -1,13 +1,13 @@
-template <class T, bool B>
+template <class T, bool C>
 struct Pick {
   using type = T;
 };
 
-template <class A>
+template <class U>
 constexpr bool f() { return false; }
 
-template <class A>
-using Param = typename Pick<A, f<A>()>::type;
+template <class V>
+using Param = typename Pick<V, f<V>()>::type;
 
 template <class... A>
 void g1(Param<A>...) {}

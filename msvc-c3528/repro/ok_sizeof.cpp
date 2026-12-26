@@ -1,10 +1,10 @@
-template <class T, bool B>
+template <class T, bool C>
 struct Pick {
   using type = T;
 };
 
-template <class A>
-using Param = typename Pick<A, sizeof(A) == 0>::type;
+template <class V>
+using Param = typename Pick<V, sizeof(V) == 0>::type;
 
 template <class... A>
 void g1(Param<A>...) {}

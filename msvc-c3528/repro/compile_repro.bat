@@ -5,6 +5,8 @@ rem Usage: compile_repro.bat
 setlocal enabledelayedexpansion
 cd /d "%~dp0"
 cl 2>&1 | findstr /C:"Version"
+echo ==== cl /Bv
+cl /nologo /Bv /std:c++17 /EHsc /c repro_function.cpp /Fobv.obj 2>&1 | findstr /C:"Version"
 for %%s in (c++17 c++20 c++latest) do (
   for %%f in (*.cpp) do (
     echo ==== %%f /std:%%s
