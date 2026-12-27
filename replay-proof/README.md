@@ -1,4 +1,4 @@
-# Replay proof: the current design, stages 1, 2 and 3
+# Replay proof: the current design, stages 1, 2, 3a, 3b and 3c
 
 A throwaway experiment for RepoWorkflow's
 [REPLAY.md](https://github.com/Ma-XX-oN/RepoWorkflow/blob/fix-csv-ticket-state/REPLAY.md):
@@ -23,8 +23,8 @@ Stage 2 covers a Client on a Pool of Connections, from REPLAY.md's examples:
   Python by the copy not being the returned object;
 - `check` calls and when they run, and a failing check's index;
 - played-back objects: `object.__new__` in Python; in C++ a real
-  constructor, the default one or the one `value` names, returned by value or
-  by reference;
+  constructor, the default one or the one `pargs` chooses, returned by value
+  or by reference;
 - expected exceptions, real and played back, and a trivially copyable type
   (C++'s Ticket), which is moved with no call to hook.
 
@@ -52,6 +52,23 @@ Stage 3b covers a Borrower on a Depot:
   written function whose callee isn't written is played back itself;
 - `new T(...)` told from a plain construction in `calls` (C++).
 
+Stage 3c covers a Recorder on Kinds, and changes how every recording works:
+
+- `imports`: each recording names the files it brings in, as include or
+  import statements, and its names resolve as code written after them would
+  see them; no command names a source file;
+- C++ values made as the program would make them: the generated header holds,
+  for each value the recording writes, the code that makes it (a literal, a
+  braced list, `T{...}` or `T(...)`) and compares it with `operator==`; every
+  integer and floating-point type, characters as a string or a number, C
+  strings, string views, a string view of a library's own, standard
+  containers, braces versus parentheses, and an explicit constructor;
+- Python's `{"type": T, "value": v}` as `T(v)` and `{"type": T, "pargs":
+  [...]}` as `T(*pargs)`, for any type the imports make visible;
+- an exception of any type, including a C++ one that isn't a
+  `std::exception`;
+- `description`, which Replay ignores.
+
 Each case lays one code state (`<lang>/stages/<state>/`) over the code under
 test (`<lang>/src/`) in a fresh working copy and runs one recording in one
 view:
@@ -67,7 +84,7 @@ view:
 | 7 | written | stack-wrong-arg | implementation | FAIL `argument_mismatch`, interaction 2, call 1, frame in Stack's push |
 | 8 | written | stack-missing | implementation | FAIL `missing_call` |
 | 9 | stack-buffered | stack | surface / implementation | PASS / FAIL |
-| 10 | written | stack-bad-name | implementation | ERROR |
+| 10 | written | stack-bad-name | implementation | ERROR: Python `unknown_name`; C++ `map_build_failed`, since the generated map doesn't compile |
 | 11 | array-skeleton / written | array | surface | FAIL `not_implemented` / PASS |
 | 12 | broken | stack | both | INCOMPLETE |
 | 13 | cases 1 to 5 | | | `init`'s setup and teardown ran, teardown also after a FAIL |
@@ -80,7 +97,7 @@ view:
 | 20 | written | stack-bad-setup | surface | ERROR `setup_failed` |
 | 21 | written | stack-bad-teardown | surface | ERROR `teardown_failed` |
 | 22 | written | stack-malformed | surface | ERROR `invalid_recording` |
-| 23 | init-broken | stack | surface | INCOMPLETE, reason `init_parse_failed` (Python) or `init_build_failed` (C++) |
+| 23 | init-broken | stack | surface | INCOMPLETE: the init file, one of the imports, doesn't parse (Python `parse_failed`) or compile (C++ `import_build_failed`) |
 | 24 | written | pool | surface | PASS, one check run |
 | 25 | check-fails | pool | surface | FAIL `result_mismatch`, interaction 2, check 1 |
 | 26 | empty-wrong | pool | surface | FAIL `exception_mismatch`, interaction 4 |
@@ -118,5 +135,18 @@ view:
 | 58 | written | depot | surface | PASS: copies and moves into by-value parameters at the top level, pointer results |
 | 59 | find-wrong | depot | surface | FAIL `result_mismatch`: an object where the recording says `null` |
 | 60 | new-plain | borrower | implementation | C++ only: FAIL `call_mismatch`, interaction 12: a plain construction where the recording says `new` |
+| 61 | written | kinds | surface | PASS: values of every kind made and checked (Python: names through `import kinds`) |
+| 62 | tag-wrong | kinds | surface | FAIL `result_mismatch`: C++ interaction 9, reported as `{"type": "rt::string_view"}`; Python interaction 2 |
+| 63 | counts-wrong | kinds | surface | C++ only: FAIL `result_mismatch`, interaction 15, the map reported as JSON |
+| 64 | written | recorder | surface | PASS |
+| 65 | written | recorder | implementation | PASS, every call real: each argument checked by the generated code |
+| 66 | kinds-skeleton | recorder | implementation | PASS, every value played back from the generated code, and an exception of the code's own type |
+| 67 | kinds-skeleton | recorder | surface | FAIL `not_implemented`, interaction 3 |
+| 68 | args-wrong | recorder | implementation | FAIL `argument_mismatch`: C++ interaction 10, Python 3, `call: "result"` |
+| 69 | written | kinds-explicit | surface | C++ only: ERROR `map_build_failed`: a plain value where only an explicit constructor makes one |
+| 70 | written | kinds-opaque | surface | C++ only: ERROR `map_build_failed`: a value of a type with no `operator==` checked |
+| 71 | written | kinds-bad-import | surface | ERROR `invalid_recording`: an import that isn't an include or import statement |
+| 72 | written | kinds-missing-import | surface | C++: INCOMPLETE `import_build_failed`; Python: ERROR `import_failed` |
+| 73 | written | kinds-bad-char | surface | C++ only: ERROR `invalid_recording`: two characters where a `char` goes |
 
 Run one language: `python run_cases.py <python|cpp>`.

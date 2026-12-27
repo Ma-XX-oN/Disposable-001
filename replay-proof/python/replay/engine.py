@@ -487,7 +487,7 @@ class Engine:
     if is_typed(form):
       return self.build_value(form, 'expected')
     if isinstance(form, dict) and ('set' in form or 'copy' in form):
-      if 'expected' in form or 'pargs' in form:
+      if 'expected' in form:
         value = self.build_value(form, 'expected')
       else:
         cls = self.class_named(form['type']) if 'type' in form else self.return_class(original)
