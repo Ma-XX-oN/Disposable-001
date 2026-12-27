@@ -66,7 +66,10 @@ Stage 3c covers a Recorder on Kinds, and changes how every recording works:
 - `compare`: a call whose result is checked in place of `==`, with the
   placeholders `{"actual": true}`, `{"expected": true}` and `{"value": true}`:
   C strings by `std::strcmp` and characters with no NUL after them by
-  `std::memcmp` (C++), numbers by `math.isclose` (Python);
+  `std::memcmp` (C++), numbers by `math.isclose` (Python); a bound with an
+  operator, a range as a list of calls, an in/out parameter's value coming
+  out against its value going in, and a comparator of the code's own; every
+  value with a `compare` checked against it before the first record;
 - `symbol`: a constant named as the code names it, an enumerator in both
   languages and `std::nullopt` in C++; `null` is only ever a null pointer;
 - Python's `{"type": T, "value": v}` as `T(v)` and `{"type": T, "pargs":
@@ -141,7 +144,7 @@ view:
 | 58 | written | depot | surface | PASS: copies and moves into by-value parameters at the top level, pointer results |
 | 59 | find-wrong | depot | surface | FAIL `result_mismatch`: an object where the recording says `null` |
 | 60 | new-plain | borrower | implementation | C++ only: FAIL `call_mismatch`, interaction 12: a plain construction where the recording says `new` |
-| 61 | written | kinds | surface | PASS: values of every kind made and checked, C strings by `compare`, enumerators and `std::nullopt` by `symbol` (Python: names through `import kinds`) |
+| 61 | written | kinds | surface | PASS: values of every kind made and checked, C strings, a bound, a range and an in/out parameter by `compare`, enumerators and `std::nullopt` by `symbol` (Python: names through `import kinds`) |
 | 62 | tag-wrong | kinds | surface | FAIL `result_mismatch`: C++ interaction 9, reported as `{"type": "rt::string_view"}`; Python interaction 2 |
 | 63 | counts-wrong | kinds | surface | C++ only: FAIL `result_mismatch`, interaction 15, the map reported as JSON |
 | 64 | written | recorder | surface | PASS |
@@ -156,5 +159,9 @@ view:
 | 73 | written | kinds-bad-char | surface | C++ only: ERROR `invalid_recording`: two characters where a `char` goes |
 | 74 | written | kinds-compare-wrong | surface | FAIL `result_mismatch`, interaction 2: a `compare` that fails (C++ `std::strcmp`, Python `math.isclose`) |
 | 75 | written | kinds-bad-symbol | surface | ERROR `invalid_recording`: a `symbol` that is an expression, not a name |
+| 76 | written | kinds-range-wrong | surface | FAIL `result_mismatch`, interaction 2, `compare: 2`: the second bound of a range fails |
+| 77 | written | kinds-self-conflict | surface | ERROR `invalid_recording`: the recording's own value fails its `compare` |
+| 78 | written | kinds-comparator | surface | PASS: a comparator of the code's own |
+| 79 | comparator-skeleton | kinds-comparator | surface | FAIL `not_implemented`, no interaction, `actual.fn` the comparator: it can't be played back |
 
 Run one language: `python run_cases.py <python|cpp>`.

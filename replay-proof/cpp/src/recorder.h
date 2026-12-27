@@ -35,6 +35,8 @@ class Recorder {
   Color paint() const;
   /** @return The first 3 of 4 characters with no NUL after them. */
   std::string prefix() const;
+  /** @return {1, 2} after Kinds::grow has appended to it. */
+  std::vector<int> grown() const;
   /** @return Kinds::check(12), or minus the code of the Overflow it throws. */
   int guarded() const;
 

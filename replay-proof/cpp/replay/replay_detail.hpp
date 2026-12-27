@@ -61,6 +61,9 @@ using Plain = std::remove_cv_t<std::remove_reference_t<T>>;
 std::string type_name(const std::type_info& type);
 [[noreturn]] void fail_error(const std::string& reason, const std::string& message);
 
+/** Notes that call `index` (1-based) of a `compare` list failed, for the report; returns false (engine.cpp). */
+bool compare_failed(int index);
+
 /** While one exists, Replay itself is calling the code: hooks pass calls straight through. */
 class Internal {
  public:
@@ -312,17 +315,22 @@ std::shared_ptr<const TypedValue> typed_copy(const void* p) {
 
 using AnyFn = void (*)();
 
-/** One value the recording writes, at `path`: made by `make`, checked by `equal` (each null when unused). */
+/**
+ * One value the recording writes, at `path`: made by `make`, checked by
+ * `equal`, and, for a value with a `compare`, `self` checks that the value
+ * passes its own compare (each null when unused).
+ */
 struct ValueEntry {
   std::string path;
   const std::type_info* type = nullptr;  ///< Plain<T>
   AnyFn make = nullptr;                  ///< Plain<T> (*)()
   bool (*equal)(const void* actual) = nullptr;
+  bool (*self)() = nullptr;
 };
 
 template <class T>
-ValueEntry value(const char* path, Plain<T> (*make)(), bool (*equal)(const void*)) {
-  return {path, &typeid(Plain<T>), reinterpret_cast<AnyFn>(make), equal};
+ValueEntry value(const char* path, Plain<T> (*make)(), bool (*equal)(const void*), bool (*self)() = nullptr) {
+  return {path, &typeid(Plain<T>), reinterpret_cast<AnyFn>(make), equal, self};
 }
 
 /** Makes a value from its entry, which must hold one of exactly that type. */
@@ -622,10 +630,10 @@ Ret ret_of(const Plain<R>& r) {
     ret.value = write_json(r);
   } else if constexpr (is_pointer_like_v<R>) {
     // The object pointed to, which stays put however the pointer is moved;
-    // a null pointer is the value null.
+    // a null pointer is the value null. A report names the pointer's own type.
     ret.object = PointerLike<Plain<R>>::get(r);
     ret.reference = true;
-    ret.type = &typeid(typename PointerLike<Plain<R>>::Pointee);
+    ret.type = &typeid(Plain<R>);
   } else if constexpr (std::is_class_v<Plain<R>>) {
     ret.object = &r;
     ret.reference = std::is_reference_v<R>;

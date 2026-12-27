@@ -49,6 +49,12 @@ std::string Recorder::prefix() const {
   return kinds_.prefix(letters, 3);
 }
 
+std::vector<int> Recorder::grown() const {
+  std::vector<int> v{1, 2};
+  kinds_.grow(v);
+  return v;
+}
+
 int Recorder::guarded() const {
   try {
     return kinds_.check(12);

@@ -1,0 +1,3 @@
+{"surface": {"run": ["python", "-m", "replay", "--surface"]}, "implementation": {"run": ["python", "-m", "replay", "--implementation"]}, "imports": ["import kinds"]}
+{"fn": "kinds.Kinds.__init__", "ctor": {"set": "k"}}
+{"obj": {"get": "k"}, "fn": "kinds.Kinds.small", "result": {"expected": 5, "compare": {"fn": "<", "pargs": [{"actual": true}, 5], "result": true}}, "description": "playback would return 5, which fails its own bound"}

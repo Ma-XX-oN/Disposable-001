@@ -10,3 +10,6 @@
 {"obj": {"get": "k"}, "fn": "kinds.Kinds.check", "pargs": [5], "result": 5}
 {"obj": {"get": "k"}, "fn": "kinds.Kinds.ratio", "result": {"expected": 0.3, "compare": {"fn": "math.isclose", "pargs": [{"actual": true}, {"expected": true}], "result": true}}, "description": "0.1 + 0.2, which == would not find equal to 0.3"}
 {"obj": {"get": "k"}, "fn": "kinds.Kinds.paint", "pargs": [{"symbol": "kinds.Color.RED"}], "result": {"symbol": "kinds.Color.GREEN"}}
+{"obj": {"get": "k"}, "fn": "kinds.Kinds.small", "result": {"expected": 4, "compare": {"fn": "<", "pargs": [{"actual": true}, 5], "result": true}, "description": "a bound: the real 3 is checked by <, and playback returns 4"}}
+{"obj": {"get": "k"}, "fn": "kinds.Kinds.small", "result": {"expected": 3, "compare": [{"fn": ">=", "pargs": [{"actual": true}, 1], "result": true}, {"fn": "<", "pargs": [{"actual": true}, 5], "result": true}], "description": "a range: both bounds checked"}}
+{"obj": {"get": "k"}, "fn": "kinds.Kinds.grow", "pargs": [{"set": "v", "value": [1, 2], "expected": [1, 2, 3], "compare": {"fn": ">", "pargs": [{"actual": true}, {"value": true}], "result": true}, "description": "the value coming out is checked against the value going in, which is checked by equality"}]}

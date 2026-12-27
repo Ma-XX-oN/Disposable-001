@@ -24,6 +24,7 @@ import builtins
 import copy
 import json
 import math
+import operator
 import os
 import re
 import sys
@@ -109,6 +110,8 @@ FORM_KEYS = ('set', 'get', 'copy', 'move', 'fn', 'obj')
 QUALIFIERS = ('type', 'epsilon', 'compare')
 QUALIFIED = re.compile(r'^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*$')
 PLACEHOLDERS = ('actual', 'expected', 'value')
+OPERATORS = {'<': operator.lt, '<=': operator.le, '>': operator.gt, '>=': operator.ge,
+             '==': operator.eq, '!=': operator.ne}
 
 
 def is_typed(form):
@@ -142,6 +145,12 @@ def dicts(value):
       yield from dicts(v)
 
 
+def compare_calls(form):
+  """A form's `compare` as a list: its one call, or its list of calls."""
+  cmp = form['compare']
+  return cmp if isinstance(cmp, list) else [cmp]
+
+
 def check_forms(rec, number):
   """A `symbol` or `compare` anywhere in a record must be well formed: ERROR otherwise."""
   for form in dicts(rec):
@@ -149,11 +158,19 @@ def check_forms(rec, number):
                              or not QUALIFIED.match(form['symbol'])):
       raise RecordingError(f'recording line {number}: {json.dumps(form)}: a symbol is a qualified '
                            'name and nothing else')
-    if 'compare' in form:
-      cmp = form['compare']
-      if not isinstance(cmp, dict) or not isinstance(cmp.get('fn'), str) or not QUALIFIED.match(cmp['fn']):
+    if 'compare' not in form:
+      continue
+    if not compare_calls(form):
+      raise RecordingError(f'recording line {number}: {json.dumps(form)}: a compare list needs at '
+                           'least one call')
+    for cmp in compare_calls(form):
+      fn = cmp.get('fn') if isinstance(cmp, dict) else None
+      if not isinstance(fn, str) or not (fn in OPERATORS or QUALIFIED.match(fn)):
         raise RecordingError(f'recording line {number}: compare {json.dumps(cmp)}: "fn" must name a '
-                             'function, and nothing else')
+                             'function or a comparison operator, and nothing else')
+      if fn in OPERATORS and (len(cmp.get('pargs', [])) != 2 or cmp.get('nargs')):
+        raise RecordingError(f'recording line {number}: compare {fn}: an operator takes exactly two '
+                             'pargs, the left-hand side first')
       if 'result' not in cmp:
         raise RecordingError(f'recording line {number}: compare {json.dumps(cmp)}: its "result" says '
                              'what the call must return')
@@ -227,6 +244,7 @@ class Engine:
     self.members = []         # dotted names bound in this record, checked when it ends
     self.copies = []          # (dotted name, source, call label) copied in this record
     self.namespace = {}       # what the recording's imports bound: its names resolve here
+    self.compare_index = None  # the call of a compare list a value failed, for the report
 
   # -- set-up -----------------------------------------------------------------
 
@@ -290,7 +308,9 @@ class Engine:
     return value
 
   def comparer(self, name):
-    """The function a `compare` names after the recording's imports; ERROR if there is none."""
+    """The function a `compare` names after the recording's imports, or its operator; ERROR if there is none."""
+    if name in OPERATORS:
+      return OPERATORS[name]
     fn = self.lookup_name(name)
     if not callable(fn):
       raise RecordingError(f'compare: {name} is not a function the recording\'s imports make visible')
@@ -327,11 +347,13 @@ class Engine:
     cls = self.class_named(form['type']) if 'type' in form else None
     if cls is not None and type(actual) is not cls:
       return False
-    if 'compare' in form:
+    if 'compare' in form and (key == 'expected' or 'expected' not in form):
       return self.compare_matches(form, actual, key)
     if 'epsilon' in form:
       return (isinstance(actual, (int, float)) and not isinstance(actual, bool)
               and abs(actual - form[key]) <= form['epsilon'])
+    if cls is None:  # an in/out parameter's value going in, beside a compare of its expected: equality
+      return self.plain_matches(form[key], actual)
     if key not in form and 'pargs' not in form:
       return True
     want = self.build_value(form, key)
@@ -340,37 +362,62 @@ class Engine:
     return actual == want
 
   def compare_matches(self, form, actual, key):
-    """Whether the call in a form's `compare`, its placeholders filled in, returns what its `result` says.
+    """Whether every call in a form's `compare`, its placeholders filled in, returns what its `result` says.
 
     `{"actual": true}` stands for the actual value, and `{"expected": true}` or
-    `{"value": true}` for the form's `key`, which must be the one it names. An
-    exception from the call is an ERROR, as a C++ compare that doesn't compile
-    is.
+    `{"value": true}` for the form's own value under that key. A comparator
+    can't be played back, so one that raises the not-implemented signal is a
+    FAIL, as at the surface; any other exception from it is an ERROR. In a
+    list, the first call that fails is noted for the report.
     """
-    cmp = form['compare']
+    self.compare_index = None
+    calls = compare_calls(form)
+    for index, cmp in enumerate(calls, 1):
 
-    def arg(a):
-      kind = placeholder(a)
-      if kind == 'actual':
-        return actual
-      if kind is not None:
-        if kind != key:
-          raise RecordingError(f'compare {cmp["fn"]}: {{"{kind}": true}} stands for a "{kind}", '
-                               f'but the value compared is the form\'s "{key}"')
-        return self.build_value(form, key)
-      return self.value(a)
+      def arg(a, cmp=cmp):
+        kind = placeholder(a)
+        if kind == 'actual':
+          return actual
+        if kind is not None:
+          if kind not in form:
+            raise RecordingError(f'compare {cmp["fn"]}: {{"{kind}": true}} names a "{kind}" the form '
+                                 'doesn\'t have')
+          return self.build_value(form, kind)
+        return self.value(a)
 
-    fn = self.comparer(cmp['fn'])
-    args = [arg(a) for a in cmp.get('pargs', [])]
-    kwargs = {k: arg(v) for k, v in cmp.get('nargs', {}).items()}
-    was, self.internal = self.internal, True
-    try:
-      got = fn(*args, **kwargs)
-    except Exception as e:  # pylint: disable=broad-except
-      raise RecordingError(f'compare {cmp["fn"]} raised {type(e).__name__}: {e}') from e
-    finally:
-      self.internal = was
-    return self.result_matches(cmp['result'], got)
+      fn = self.comparer(cmp['fn'])
+      args = [arg(a) for a in cmp.get('pargs', [])]
+      kwargs = {k: arg(v) for k, v in cmp.get('nargs', {}).items()}
+      was, self.internal = self.internal, True
+      try:
+        got = fn(*args, **kwargs)
+      except ReplayNotImplemented as e:
+        self.internal = was
+        site = raise_site(e)
+        name = site.f_code.co_qualname
+        self.fail('not_implemented', f'{name} is not implemented', None, None, {'fn': name},
+                  frame_list(site))
+      except Exception as e:  # pylint: disable=broad-except
+        raise RecordingError(f'compare {cmp["fn"]} raised {type(e).__name__}: {e}') from e
+      finally:
+        self.internal = was
+      if not self.result_matches(cmp['result'], got):
+        if isinstance(form['compare'], list):
+          self.compare_index = index
+        return False
+    return True
+
+  def self_checks(self):
+    """Before the first record: every value with a `compare` must pass it itself (REPLAY.md "Values")."""
+    for number, rec in enumerate(self.records, 2):
+      for form in dicts(rec):
+        if 'compare' not in form or not any(k in form for k in ('expected', 'value')):
+          continue
+        key = 'expected' if 'expected' in form else 'value'
+        if not self.compare_matches(form, self.build_value(form, key), key):
+          where = '' if self.compare_index is None else f' (call {self.compare_index} of the list)'
+          raise RecordingError(f'recording line {number}: {json.dumps(form[key])} fails its own '
+                               f'compare{where}')
 
   def result_matches(self, form, actual):
     """Whether a compare call's result matches its `result`: a value, or a compare of its own."""
@@ -407,7 +454,8 @@ class Engine:
         if 'symbol' in form:
           self.symbol(form['symbol'])
         if 'compare' in form:
-          self.comparer(form['compare']['fn'])
+          for cmp in compare_calls(form):
+            self.comparer(cmp['fn'])
 
   # -- failures and results -----------------------------------------------------
 
@@ -420,6 +468,8 @@ class Engine:
       failure['call'] = call
     if check is not None:
       failure['check'] = check
+    if self.compare_index is not None:
+      failure['compare'] = self.compare_index
     if expected is not None:
       failure['expected'] = expected
     if actual is not None:
@@ -811,8 +861,10 @@ class Engine:
     self.top = None
 
   def run(self):
-    """Run every top-level record, stopping at the first failure."""
+    """Check the recording's compares against its own values, then run every top-level record, stopping at
+    the first failure."""
     try:
+      self.self_checks()
       for index, rec in enumerate(self.records):
         self.run_record(index, rec)
     except Stop:

@@ -67,3 +67,14 @@ class Kinds:
 
   def paint(self, color):
     raise replay.NotImplemented
+
+  def small(self):
+    raise replay.NotImplemented
+
+  def grow(self, values):
+    raise replay.NotImplemented
+
+
+def within_limit(value):
+  """Not part of Kinds: written."""
+  return value < 10

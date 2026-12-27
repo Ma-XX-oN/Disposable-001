@@ -15,13 +15,14 @@ jobs:
           - {os: ubuntu-24.04, lang: python, cxx: ''}
           - {os: ubuntu-24.04, lang: cpp, cxx: g++}
           - {os: ubuntu-24.04, lang: cpp, cxx: clang++}
-          - {os: macos-15, lang: python, cxx: ''}
-          - {os: macos-15, lang: cpp, cxx: clang++}
-          - {os: macos-15, lang: cpp, cxx: g++-14}
+          # Python, then C++ with each compiler, in one job: GitHub cancels a
+          # hosted job no runner takes within about 15 minutes, and macOS
+          # runners are scarce, so the run asks for only one.
+          - {os: macos-15, lang: all, cxx: clang++ g++-14}
           - {os: windows-latest, lang: python, cxx: ''}
           - {os: windows-latest, lang: cpp, cxx: ''}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
@@ -32,8 +33,19 @@ jobs:
       - name: Run the proof's cases
         shell: bash
         run: |
-          if [ -n "${{ matrix.cxx }}" ]; then export CXX=${{ matrix.cxx }}; fi
-          python replay-proof/run_cases.py ${{ matrix.lang }}
+          if [ "${{ matrix.lang }}" != all ]; then
+            if [ -n "${{ matrix.cxx }}" ]; then export CXX=${{ matrix.cxx }}; fi
+            python replay-proof/run_cases.py ${{ matrix.lang }}
+            exit
+          fi
+          status=0  # every configuration runs, even after one fails
+          python replay-proof/run_cases.py python || status=1
+          for cxx in ${{ matrix.cxx }}; do
+            CXX=$cxx python replay-proof/run_cases.py cpp || status=1
+            results=replay-proof/results-cpp-darwin.json
+            if [ -f $results ]; then mv $results replay-proof/results-cpp-darwin-$cxx.json; fi
+          done
+          exit $status
       - uses: actions/upload-artifact@v4
         if: always()
         with:

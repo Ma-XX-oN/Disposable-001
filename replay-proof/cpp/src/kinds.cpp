@@ -61,3 +61,9 @@ Opaque Kinds::opaque() const { return Opaque{1}; }
 Color Kinds::paint(Color c) const { return c == Color::red ? Color::green : Color::red; }
 
 std::string Kinds::prefix(const char* p, std::size_t n) const { return std::string(p, n); }
+
+int Kinds::small() const { return 3; }
+
+void Kinds::grow(std::vector<int>& values) const { values.push_back(static_cast<int>(values.size()) + 1); }
+
+bool within_limit(int value) { return value < 10; }

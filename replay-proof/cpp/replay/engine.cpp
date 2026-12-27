@@ -76,6 +76,7 @@ struct State {
   int depth = 0;  // > 0 while an intercepted function's own code runs
   int top = -1;   // the running top-level record
   int check = -1; // the running check call, for a failure in it
+  int compare = -1;  // the call of a compare list a value failed, for the report
   std::vector<const Json*> expected;
   size_t cursor = 0;
   int result_call = -1;
@@ -175,6 +176,7 @@ std::string run_teardown() {
   if (s.top >= 0) r.set("interaction", s.top + 1);
   if (call.kind != Json::Null) r.set("call", call);
   if (s.check >= 0) r.set("check", s.check);
+  if (s.compare >= 0) r.set("compare", s.compare);
   if (expected) r.set("expected", *expected);
   if (actual) r.set("actual", *actual);
   r.set("stack", frames);
@@ -224,12 +226,63 @@ const ValueEntry* value_at(const std::string& path) {
   return it->second;
 }
 
+/**
+ * Runs one of Replay's own comparisons, which may call the code. A comparator
+ * can't be played back, since nothing records its answer, so one that raises
+ * the not-implemented signal is a FAIL, as at the surface (REPLAY.md "Values").
+ */
+template <class F>
+bool own_comparison(F&& compare) {
+  State& s = st();
+  s.compare = -1;
+  bool previous = s.in_init;
+  s.in_init = true;  // a hooked comparator goes straight to the real code
+  bool same = false;
+  Env env;
+  save_gum(&env);
+  push_env(&env);
+  if (setjmp(env.buf) == 0) {
+    same = compare();
+    pop_env();
+    s.in_init = previous;
+    return same;
+  }
+  pop_env();
+  restore_gum(&env);
+  s.in_init = previous;
+  void* site = static_cast<char*>(s.signal_where) - 1;  // inside the call to replay_not_implemented()
+  std::string fn = function_at(site);
+  if (fn.empty()) fn = "?";
+  Json a = Json::object();
+  a.set("fn", fn);
+  Json frames = Json::array();
+  frames.push(frame_at(site));
+  fail("not_implemented", fn + " is not implemented", Json(), nullptr, &a, frames);
+}
+
 /** Whether the value at `path` equals the actual one at `addr`, by the generated code. */
 bool value_equals(const std::string& path, const void* addr) {
   const ValueEntry* e = value_at(path);
   if (!e->equal) fail_error("invalid_recording", path + ": the generated map can't check the value here");
   if (!addr) return false;
-  return e->equal(addr);
+  return own_comparison([&] { return e->equal(addr); });
+}
+
+/**
+ * Before the first record: every value with a `compare` must pass it itself,
+ * since a played-back call returns that value (REPLAY.md "Values").
+ */
+void self_checks() {
+  State& s = st();
+  for (const auto& kv : s.values) {
+    const ValueEntry& e = *kv.second;
+    if (!e.self) continue;
+    if (!own_comparison([&] { return e.self(); })) {
+      std::string message = e.path + ": the recording's own value fails its compare";
+      if (s.compare >= 0) message += " (call " + std::to_string(s.compare) + " of the list)";
+      fail_error("invalid_recording", message);
+    }
+  }
 }
 
 void bind_value(const std::string& name, std::shared_ptr<const TypedValue> value) {
@@ -671,6 +724,11 @@ std::string describe(std::exception_ptr e) {
 void push_env(Env* e) { st().envs.push_back(e); }
 void pop_env() { st().envs.pop_back(); }
 
+bool compare_failed(int index) {
+  st().compare = index;
+  return false;
+}
+
 #ifdef REPLAY_INTERCEPT
 void save_gum(Env* e) { gum_interceptor_save(&e->gum_state); }
 void restore_gum(Env* e) { gum_interceptor_restore(&e->gum_state); }
@@ -987,6 +1045,7 @@ Replay::Replay(std::function<void()> setup, std::function<void()> teardown, cons
   }
   s.in_init = false;
   s.teardown = std::move(teardown);
+  self_checks();
   for (size_t k = 0; k < s.records.size(); ++k) run_record(static_cast<int>(k));
   std::string teardown_error = run_teardown();
   if (!teardown_error.empty()) fail_error("teardown_failed", teardown_error);

@@ -301,19 +301,20 @@ PY_STAGE3B = [
 
 # Stage 3c: values made as the program would make them, named through the
 # recording's imports: a type of the code's own, `type` with `value` or
-# `pargs`, an exception of any type, `description`, `symbol` and `compare`.
+# `pargs`, an exception of any type, `description`, `symbol` and `compare`
+# (operators, lists, in/out parameters, the self-check, a comparator).
 CPP_STAGE3C = [
-  ('61 Kinds contract', 'written', 'kinds', 'surface', {'status': 'PASS', 'verified': 28}, True),
+  ('61 Kinds contract', 'written', 'kinds', 'surface', {'status': 'PASS', 'verified': 31}, True),
   ('62 Kinds contract, tag returns another string', 'tag-wrong', 'kinds', 'surface',
    {'status': 'FAIL', 'reason': 'result_mismatch', 'interaction': 9, 'actual.result.type': 'rt::string_view'},
    False),
   ('63 Kinds contract, counts gives every word 1', 'counts-wrong', 'kinds', 'surface',
    {'status': 'FAIL', 'reason': 'result_mismatch', 'interaction': 15, 'actual.result.a': 1}, False),
-  ('64 Recorder surface', 'written', 'recorder', 'surface', {'status': 'PASS', 'verified': 25}, True),
+  ('64 Recorder surface', 'written', 'recorder', 'surface', {'status': 'PASS', 'verified': 26}, True),
   ('65 Recorder implementation, all written', 'written', 'recorder', 'implementation',
-   {'status': 'PASS', 'verified': 48, 'real_calls': 23, 'played_back': 0}, True),
+   {'status': 'PASS', 'verified': 50, 'real_calls': 24, 'played_back': 0}, True),
   ('66 Recorder implementation, Kinds a skeleton', 'kinds-skeleton', 'recorder', 'implementation',
-   {'status': 'PASS', 'verified': 48, 'real_calls': 0, 'played_back': 23}, True),
+   {'status': 'PASS', 'verified': 50, 'real_calls': 0, 'played_back': 24}, True),
   ('67 Recorder surface, Kinds a skeleton', 'kinds-skeleton', 'recorder', 'surface',
    {'status': 'FAIL', 'reason': 'not_implemented', 'interaction': 3, 'actual.fn': Prefix('Kinds::sum(')}, False),
   ('68 Recorder implementation, tag passes another string', 'args-wrong', 'recorder', 'implementation',
@@ -332,18 +333,26 @@ CPP_STAGE3C = [
    {'status': 'FAIL', 'reason': 'result_mismatch', 'interaction': 2}, False),
   ('75 a symbol that is an expression, not a name', 'written', 'kinds-bad-symbol', 'surface',
    {'status': 'ERROR', 'reason': 'invalid_recording'}, False),
+  ('76 a value outside a range: the second call of the list fails', 'written', 'kinds-range-wrong', 'surface',
+   {'status': 'FAIL', 'reason': 'result_mismatch', 'interaction': 2, 'compare': 2}, False),
+  ('77 a value that fails its own compare', 'written', 'kinds-self-conflict', 'surface',
+   {'status': 'ERROR', 'reason': 'invalid_recording'}, False),
+  ('78 a comparator of the code\'s own', 'written', 'kinds-comparator', 'surface', {'status': 'PASS'}, False),
+  ('79 a comparator not written yet', 'comparator-skeleton', 'kinds-comparator', 'surface',
+   {'status': 'FAIL', 'reason': 'not_implemented', 'interaction': '<absent>',
+    'actual.fn': Prefix('within_limit')}, False),
 ]
 
 PY_STAGE3C = [
   ('61 Kinds contract, names through an import of the module', 'written', 'kinds', 'surface',
-   {'status': 'PASS', 'verified': 11}, True),
+   {'status': 'PASS', 'verified': 14}, True),
   ('62 Kinds contract, tag changes the text', 'tag-wrong', 'kinds', 'surface',
    {'status': 'FAIL', 'reason': 'result_mismatch', 'interaction': 2}, False),
-  ('64 Recorder surface', 'written', 'recorder', 'surface', {'status': 'PASS', 'verified': 10}, True),
+  ('64 Recorder surface', 'written', 'recorder', 'surface', {'status': 'PASS', 'verified': 11}, True),
   ('65 Recorder implementation, all written', 'written', 'recorder', 'implementation',
-   {'status': 'PASS', 'verified': 18, 'real_calls': 8, 'played_back': 0}, True),
+   {'status': 'PASS', 'verified': 20, 'real_calls': 9, 'played_back': 0}, True),
   ('66 Recorder implementation, Kinds a skeleton', 'kinds-skeleton', 'recorder', 'implementation',
-   {'status': 'PASS', 'verified': 18, 'real_calls': 0, 'played_back': 8}, True),
+   {'status': 'PASS', 'verified': 20, 'real_calls': 0, 'played_back': 9}, True),
   ('67 Recorder surface, Kinds a skeleton', 'kinds-skeleton', 'recorder', 'surface',
    {'status': 'FAIL', 'reason': 'not_implemented', 'interaction': 3, 'actual.fn': 'Kinds.tag'}, False),
   ('68 Recorder implementation, tag passes another Name', 'args-wrong', 'recorder', 'implementation',
@@ -356,6 +365,13 @@ PY_STAGE3C = [
    {'status': 'FAIL', 'reason': 'result_mismatch', 'interaction': 2}, False),
   ('75 a symbol that is an expression, not a name', 'written', 'kinds-bad-symbol', 'surface',
    {'status': 'ERROR', 'reason': 'invalid_recording'}, False),
+  ('76 a value outside a range: the second call of the list fails', 'written', 'kinds-range-wrong', 'surface',
+   {'status': 'FAIL', 'reason': 'result_mismatch', 'interaction': 2, 'compare': 2}, False),
+  ('77 a value that fails its own compare', 'written', 'kinds-self-conflict', 'surface',
+   {'status': 'ERROR', 'reason': 'invalid_recording'}, False),
+  ('78 a comparator of the code\'s own', 'written', 'kinds-comparator', 'surface', {'status': 'PASS'}, False),
+  ('79 a comparator not written yet', 'comparator-skeleton', 'kinds-comparator', 'surface',
+   {'status': 'FAIL', 'reason': 'not_implemented', 'interaction': '<absent>', 'actual.fn': 'within_limit'}, False),
 ]
 
 CASES = {'python': PY_CASES + FAILURE_CASES + PY_STAGE2 + PY_STAGE3A + PY_STAGE3B + PY_STAGE3C,

@@ -37,6 +37,9 @@ struct Opaque {
 /** Colours: a recording writes one by its name, {"symbol": "Color::red"}. */
 enum class Color { red, green };
 
+/** A comparator a recording can name in a `compare`: whether value is under 10. */
+bool within_limit(int value);
+
 /** Values of many kinds. */
 class Kinds {
  public:
@@ -88,4 +91,8 @@ class Kinds {
   Color paint(Color c) const;
   /** @return The first n characters at p, which needn't be NUL-terminated. */
   std::string prefix(const char* p, std::size_t n) const;
+  /** @return 3, a value a recording may check against a bound. */
+  int small() const;
+  /** Appends to values the number after its size: {1, 2} becomes {1, 2, 3}. */
+  void grow(std::vector<int>& values) const;
 };

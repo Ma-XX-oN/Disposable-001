@@ -51,3 +51,9 @@ Opaque Kinds::opaque() const { replay_not_implemented(); }
 Color Kinds::paint(Color) const { replay_not_implemented(); }
 
 std::string Kinds::prefix(const char*, std::size_t) const { replay_not_implemented(); }
+
+int Kinds::small() const { replay_not_implemented(); }
+
+void Kinds::grow(std::vector<int>&) const { replay_not_implemented(); }
+
+bool within_limit(int value) { return value < 10; }  // not part of Kinds: written

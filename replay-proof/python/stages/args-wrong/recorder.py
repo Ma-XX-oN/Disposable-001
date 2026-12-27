@@ -32,6 +32,12 @@ class Recorder:
   def paint(self):
     return self.kinds.paint(Color.RED)
 
+  def grown(self):
+    """[1, 2] after Kinds.grow has appended to it."""
+    values = [1, 2]
+    self.kinds.grow(values)
+    return values
+
   def guarded(self):
     """Kinds.check(12), or minus the code of the Overflow it raises."""
     try:

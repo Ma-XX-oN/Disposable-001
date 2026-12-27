@@ -78,3 +78,16 @@ class Kinds:
   def paint(self, color):
     """The colour after color."""
     return Color.GREEN if color is Color.RED else Color.RED
+
+  def small(self):
+    """3, a value a recording may check against a bound."""
+    return 3
+
+  def grow(self, values):
+    """Appends to values the number after its length: [1, 2] becomes [1, 2, 3]."""
+    values.append(len(values) + 1)
+
+
+def within_limit(value):
+  """A comparator a recording can name in a `compare`: whether value is under 10."""
+  return value < 10
