@@ -1,5 +1,13 @@
 """Kinds: values of types the code defines, the API below the Recorder (stage 3c)."""
 
+import enum
+
+
+class Color(enum.Enum):
+  """Colours: a recording writes one by its name, {"symbol": "Color.RED"}."""
+  RED = 1
+  GREEN = 2
+
 
 class Name:
   """A value of the code's own: equal when its text is."""
@@ -56,3 +64,15 @@ class Kinds:
     if value > 9:
       raise Overflow(value)
     return value
+
+  def ratio(self):
+    """0.1 + 0.2, which isn't exactly 0.3."""
+    return 0.1 + 0.2
+
+  def near(self, value):
+    """value itself."""
+    return value
+
+  def paint(self, color):
+    """The colour after color."""
+    return Color.GREEN if color is Color.RED else Color.RED

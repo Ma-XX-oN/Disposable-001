@@ -21,8 +21,11 @@ The header holds, in order:
   write it (REPLAY.md "C++ objects and constructors", Values): a string,
   number, boolean or null as its literal, an array as a braced list, an
   object as a braced list of key-value pairs, {"type": T, "value": v} as
-  T{...} and {"type": T, "pargs": [...]} as T(...); and, where the value is
-  checked, a function comparing it with operator==;
+  T{...}, {"type": T, "pargs": [...]} as T(...) and {"symbol": name} as that
+  name; and, where the value is checked, a function comparing it with
+  operator==, or by the call its `compare` gives, {"actual": true} standing
+  for the actual value and {"expected": true} or {"value": true} for the
+  recorded one;
 - one replay::exception per exception, with code that throws it (where it can
   be played back) and catches that type;
 - in the implementation view, replay::assignments and replay::copy_constructors
@@ -121,12 +124,14 @@ def entry(f, hooked):
 
 # ---- values, as the program would write them -------------------------------------
 
+QUALIFIED = re.compile(r'^(?:::)?[A-Za-z_]\w*(?:::[A-Za-z_]\w*)*$')
+PLACEHOLDERS = ('actual', 'expected', 'value')
+
+
 def is_value_form(form):
   """Whether a form is a value the generated code makes or checks (engine.cpp's value_form)."""
-  if form is None:
-    return False
   if not isinstance(form, dict):
-    return True
+    return True  # a literal, null among them, or an array
   if any(k in form for k in FORM_KEYS):
     return False
   if 'type' in form or 'epsilon' in form:
@@ -174,6 +179,12 @@ def render(form, t=None):
     raise Invalid(f'{form!r} is not a value')
   if any(k in form for k in FORM_KEYS):
     raise Invalid(f'{json.dumps(form)} is not a value the generated code can make')
+  if 'symbol' in form:
+    if not isinstance(form['symbol'], str) or not QUALIFIED.match(form['symbol']) or len(form) != 1:
+      raise Invalid(f'{json.dumps(form)}: a symbol is a qualified name and nothing else')
+    return form['symbol']
+  if 'compare' in form:
+    return render(value_part(form), t)
   if 'type' in form:
     x = form['type']
     if 'pargs' in form:
@@ -191,11 +202,65 @@ def render(form, t=None):
 
 
 def written(form, key):
-  """The value a set, out or in/out form writes under `key`, keeping its type."""
-  if 'type' in form:
-    out = {'type': form['type'], key: form[key]}
-    return out
-  return form[key]
+  """The value a set, out or in/out form writes under `key`, keeping its type and its `compare`."""
+  extra = {k: form[k] for k in ('type', 'compare') if k in form}
+  return dict(extra, **{key: form[key]}) if extra else form[key]
+
+
+def part_key(form):
+  """Which of a `compare` form's keys holds the value it compares: `expected` or `value`."""
+  key = 'expected' if 'expected' in form else 'value'
+  if key not in form:
+    raise Invalid(f'{json.dumps(form)}: a compare needs the expected value or value it compares')
+  return key
+
+
+def value_part(form):
+  """A `compare` form's value: its `expected` or `value`, with its type."""
+  key = part_key(form)
+  return {'type': form['type'], key: form[key]} if 'type' in form else form[key]
+
+
+def placeholder(form):
+  """'actual', 'expected' or 'value' for a placeholder such as {"actual": true}, else None."""
+  if isinstance(form, dict) and len(form) == 1:
+    key = next(iter(form))
+    if key in PLACEHOLDERS and form[key] is True:
+      return key
+  return None
+
+
+def compare_check(form, actual, expected, depth):
+  """A C++ condition: the call in `form`'s compare, with its placeholders filled in, and its result checked.
+
+  `{"expected": true}` or `{"value": true}` stands for `expected`, the form's
+  own value, and must name the key that holds it.
+  """
+  cmp, key = form['compare'], part_key(form)
+  fn = cmp.get('fn')
+  if not isinstance(fn, str) or not QUALIFIED.match(fn):
+    raise Invalid(f'compare {json.dumps(cmp)}: "fn" must name a function, and nothing else')
+  if 'result' not in cmp:
+    raise Invalid(f'compare {json.dumps(cmp)}: its "result" says what the call must return')
+  args = []
+  for a in cmp.get('pargs', []):
+    kind = placeholder(a)
+    if kind not in (None, 'actual', key):
+      raise Invalid(f'compare {fn}: {{"{kind}": true}} stands for a "{kind}", but the value compared '
+                    f'is the form\'s "{key}"')
+    args.append(actual if kind == 'actual' else expected if kind else render(a))
+  return result_check(cmp['result'], f'{fn}({", ".join(args)})', depth + 1)
+
+
+def result_check(form, call, depth):
+  """A C++ condition checking what `call` returns: equal to a value, or by a `compare` of its own."""
+  a, e, t = f'a{depth}', f'e{depth}', f'T{depth}'
+  if isinstance(form, dict) and 'compare' in form:
+    return (f'[&](const auto& {a}) -> bool {{ using {t} = std::decay_t<decltype({a})>; '
+            f'const {t} {e} = []() -> {t} {{ return {render(value_part(form), t)}; }}(); '
+            f'return {compare_check(form, a, e, depth)}; }}({call})')
+  return (f'[&](const auto& {a}) -> bool {{ using {t} = std::decay_t<decltype({a})>; '
+          f'return replay::equals<{t}>({a}, []() -> {t} {{ return {render(form, t)}; }}()); }}({call})')
 
 
 def value_entry(path, t, form, make, check, epsilon=None):
@@ -204,6 +269,10 @@ def value_entry(path, t, form, make, check, epsilon=None):
   mk = f'+[]() -> {p} {{ return {expr}; }}' if make else 'nullptr'
   if not check:
     eq = 'nullptr'
+  elif isinstance(form, dict) and 'compare' in form:
+    eq = (f'+[](const void* a) -> bool {{ const {p}& a0 = *static_cast<const {p}*>(a); '
+          f'const {p} e0 = []() -> {p} {{ return {expr}; }}(); '
+          f'return {compare_check(form, "a0", "e0", 0)}; }}')
   elif epsilon is not None:
     eq = (f'+[](const void* a) -> bool {{ return replay::within(*static_cast<const {p}*>(a), {expr}, '
           f'{number(epsilon)}); }}')

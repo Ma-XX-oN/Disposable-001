@@ -197,12 +197,11 @@ Name& lookup(const std::string& name) {
 
 /**
  * Whether a form is a value the generated code makes or checks, as
- * replay_gen.py decides: a plain JSON value other than null, a typed form
- * with a value, or an `epsilon` form.
+ * replay_gen.py decides: a plain JSON value (null is `nullptr`), a typed
+ * form with a value, an `epsilon` or `compare` form, or a `symbol`.
  */
 bool value_form(const Json& form) {
-  if (form.kind == Json::Null) return false;
-  if (form.kind != Json::Object) return true;
+  if (form.kind != Json::Object) return true;  // a literal, null among them, or an array
   for (const char* key : {"set", "get", "copy", "move", "fn", "obj"})
     if (form.has(key)) return false;
   if (form.has("type") || form.has("epsilon"))
@@ -296,8 +295,6 @@ Args call_args(const Json& forms, const std::string& base) {
         a.value = value_at(at(base, ".a", k));
       else
         a.out_only = true;
-    } else if (f.kind == Json::Null) {
-      a.object = nullptr;  // a null pointer
     } else if (value_form(f)) {
       a.value = value_at(at(base, ".a", k));
     } else {
@@ -367,11 +364,6 @@ void check_result(const Json* form, const Ret& actual, const Json& call, const s
   Json got = Json::object();
   got.set("result", result_json(actual));
   std::string path = base + ".res";
-  if (form->kind == Json::Null) {  // `null`: no value, or a null pointer
-    if (actual.object || actual.value.kind != Json::Null)
-      fail("result_mismatch", "expected null, got " + result_json(actual).dump(), call, form, &got, Json::array());
-    return;
-  }
   if (form->has("get")) {
     const Name& n = lookup((*form)["get"].s);
     bool same = n.object ? actual.object == n.ptr : bound_equals(n, actual.addr, actual.vtype, actual.value);
@@ -760,8 +752,6 @@ CallState begin_call(const char* id, const void* self, const Json& args, bool ct
       same = n.object ? view.identity == n.ptr : bound_equals(n, view.addr, view.type, args.a[k]);
     } else if (form.has("set")) {  // out or in/out: only what goes in is checked here
       if (form.has("value")) same = value_equals(at(base, ".a", k), view.addr);
-    } else if (form.kind == Json::Null) {
-      same = args.a[k].kind == Json::Null || (view.type && view.identity == nullptr);
     } else if (value_form(form)) {
       same = value_equals(at(base, ".a", k), view.addr);
     }

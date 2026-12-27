@@ -47,3 +47,7 @@ Meters Kinds::lengthen(Meters) const { replay_not_implemented(); }
 int Kinds::check(int) const { replay_not_implemented(); }
 
 Opaque Kinds::opaque() const { replay_not_implemented(); }
+
+Color Kinds::paint(Color) const { replay_not_implemented(); }
+
+std::string Kinds::prefix(const char*, std::size_t) const { replay_not_implemented(); }

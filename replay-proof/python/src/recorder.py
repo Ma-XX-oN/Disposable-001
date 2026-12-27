@@ -1,6 +1,6 @@
 """Recorder: an API under test that passes Kinds values and returns what it gets back (stage 3c)."""
 
-from kinds import Name, Overflow
+from kinds import Color, Name, Overflow
 
 
 class Recorder:
@@ -23,6 +23,12 @@ class Recorder:
 
   def table(self):
     return self.kinds.table()
+
+  def near(self):
+    return self.kinds.near(0.1 + 0.2)
+
+  def paint(self):
+    return self.kinds.paint(Color.RED)
 
   def guarded(self):
     """Kinds.check(12), or minus the code of the Overflow it raises."""

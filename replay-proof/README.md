@@ -60,9 +60,15 @@ Stage 3c covers a Recorder on Kinds, and changes how every recording works:
 - C++ values made as the program would make them: the generated header holds,
   for each value the recording writes, the code that makes it (a literal, a
   braced list, `T{...}` or `T(...)`) and compares it with `operator==`; every
-  integer and floating-point type, characters as a string or a number, C
-  strings, string views, a string view of a library's own, standard
-  containers, braces versus parentheses, and an explicit constructor;
+  integer and floating-point type, characters as a string or a number, string
+  views, a string view of a library's own, standard containers, braces versus
+  parentheses, and an explicit constructor;
+- `compare`: a call whose result is checked in place of `==`, with the
+  placeholders `{"actual": true}`, `{"expected": true}` and `{"value": true}`:
+  C strings by `std::strcmp` and characters with no NUL after them by
+  `std::memcmp` (C++), numbers by `math.isclose` (Python);
+- `symbol`: a constant named as the code names it, an enumerator in both
+  languages and `std::nullopt` in C++; `null` is only ever a null pointer;
 - Python's `{"type": T, "value": v}` as `T(v)` and `{"type": T, "pargs":
   [...]}` as `T(*pargs)`, for any type the imports make visible;
 - an exception of any type, including a C++ one that isn't a
@@ -128,18 +134,18 @@ view:
 | 51 | take-subclass | pool | surface | Python only: FAIL `result_mismatch`, a subclass where `type` says Connection |
 | 52 | written | borrower | surface | PASS |
 | 53 | written | borrower | implementation | PASS, every call real; the copy and the move confirmed; `new` told from plain (C++) |
-| 54 | depot-skeleton | borrower | implementation | PASS, the Depot's calls played back: pointer and smart-pointer results, `null` |
+| 54 | depot-skeleton | borrower | implementation | PASS, the Depot's calls played back: pointer and smart-pointer results, `null` for a null pointer |
 | 55 | open-skeleton | borrower | implementation | PASS: a written function whose callee isn't written is played back; C++'s noexcept `port()` too |
 | 56 | open-skeleton | borrower | surface | FAIL `not_implemented`: C++ the noexcept `port()`, Python `open()` |
 | 57 | lend-moves (C++), lend-shares (Python) | borrower | implementation | FAIL `copy_mismatch`, interaction 3, `call: 1` |
 | 58 | written | depot | surface | PASS: copies and moves into by-value parameters at the top level, pointer results |
 | 59 | find-wrong | depot | surface | FAIL `result_mismatch`: an object where the recording says `null` |
 | 60 | new-plain | borrower | implementation | C++ only: FAIL `call_mismatch`, interaction 12: a plain construction where the recording says `new` |
-| 61 | written | kinds | surface | PASS: values of every kind made and checked (Python: names through `import kinds`) |
+| 61 | written | kinds | surface | PASS: values of every kind made and checked, C strings by `compare`, enumerators and `std::nullopt` by `symbol` (Python: names through `import kinds`) |
 | 62 | tag-wrong | kinds | surface | FAIL `result_mismatch`: C++ interaction 9, reported as `{"type": "rt::string_view"}`; Python interaction 2 |
 | 63 | counts-wrong | kinds | surface | C++ only: FAIL `result_mismatch`, interaction 15, the map reported as JSON |
 | 64 | written | recorder | surface | PASS |
-| 65 | written | recorder | implementation | PASS, every call real: each argument checked by the generated code |
+| 65 | written | recorder | implementation | PASS, every call real: each argument checked by the generated code, or by `compare` |
 | 66 | kinds-skeleton | recorder | implementation | PASS, every value played back from the generated code, and an exception of the code's own type |
 | 67 | kinds-skeleton | recorder | surface | FAIL `not_implemented`, interaction 3 |
 | 68 | args-wrong | recorder | implementation | FAIL `argument_mismatch`: C++ interaction 10, Python 3, `call: "result"` |
@@ -148,5 +154,7 @@ view:
 | 71 | written | kinds-bad-import | surface | ERROR `invalid_recording`: an import that isn't an include or import statement |
 | 72 | written | kinds-missing-import | surface | C++: INCOMPLETE `import_build_failed`; Python: ERROR `import_failed` |
 | 73 | written | kinds-bad-char | surface | C++ only: ERROR `invalid_recording`: two characters where a `char` goes |
+| 74 | written | kinds-compare-wrong | surface | FAIL `result_mismatch`, interaction 2: a `compare` that fails (C++ `std::strcmp`, Python `math.isclose`) |
+| 75 | written | kinds-bad-symbol | surface | ERROR `invalid_recording`: a `symbol` that is an expression, not a name |
 
 Run one language: `python run_cases.py <python|cpp>`.

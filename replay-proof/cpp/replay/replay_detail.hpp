@@ -114,12 +114,14 @@ struct ElemOf<T, std::void_t<typename T::value_type>> {
 template <class T>
 using Elem = typename ElemOf<Plain<T>>::type;
 
-/** Equality as the code would test it; a C string compares by its characters, and NaN equals NaN. */
+/**
+ * Equality as the code would test it, with operator==: a `const char*` is a
+ * pointer like any other, and a recording that means its characters says so
+ * with `compare`. NaN equals NaN, for a NaN the recording writes.
+ */
 template <class T>
 bool equals(const T& a, const T& b) {
-  if constexpr (std::is_same_v<T, const char*> || std::is_same_v<T, char*>)
-    return a == b || (a && b && std::strcmp(a, b) == 0);
-  else if constexpr (std::is_floating_point_v<T>)
+  if constexpr (std::is_floating_point_v<T>)
     return a == b || (std::isnan(a) && std::isnan(b));
   else
     return a == b;
@@ -171,16 +173,8 @@ struct Writer<std::string_view> {
   static constexpr bool known = true;
   static Json write(std::string_view v) { return Json(std::string(v)); }
 };
-template <>
-struct Writer<const char*> {
-  static constexpr bool known = true;
-  static Json write(const char* v) { return v ? Json(v) : Json(); }
-};
-template <>
-struct Writer<char*> {
-  static constexpr bool known = true;
-  static Json write(const char* v) { return v ? Json(v) : Json(); }
-};
+// No Writer for const char*: it may not point to a NUL-terminated string, so
+// Replay doesn't read through it; a report gives its type.
 template <class T>
 struct Writer<std::optional<T>, std::enable_if_t<writable_v<T>>> {
   static constexpr bool known = true;
@@ -278,12 +272,13 @@ struct HasEqual<T, std::void_t<decltype(std::declval<const T&>() == std::declval
 
 /**
  * Whether Replay can safely keep a copy of a T bound to a name: a value it
- * can write as JSON, whose elements are values too, or a trivially copyable
- * class or an enum.  (A container of non-copyable elements claims to be
- * copyable, so the type traits alone can't say.)
+ * can write as JSON, whose elements are values too, a trivially copyable
+ * class, an enum, or a raw pointer, kept and compared by its address.  (A
+ * container of non-copyable elements claims to be copyable, so the type
+ * traits alone can't say.)
  */
 template <class T>
-constexpr bool keepable_v = writable_v<T> || std::is_enum_v<T> ||
+constexpr bool keepable_v = writable_v<T> || std::is_enum_v<T> || std::is_pointer_v<T> ||
                             (std::is_class_v<T> && std::is_trivially_copyable_v<T>);
 
 /** A value bound to a name: a copy of it, its equality, and its JSON for reports. */

@@ -32,6 +32,9 @@ class Recorder {
   std::optional<int> miss() const;
   std::size_t count() const;
   Meters lengthen() const;
+  Color paint() const;
+  /** @return The first 3 of 4 characters with no NUL after them. */
+  std::string prefix() const;
   /** @return Kinds::check(12), or minus the code of the Overflow it throws. */
   int guarded() const;
 

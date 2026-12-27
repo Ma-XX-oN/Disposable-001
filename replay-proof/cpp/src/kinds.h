@@ -34,6 +34,9 @@ struct Opaque {
   int v;
 };
 
+/** Colours: a recording writes one by its name, {"symbol": "Color::red"}. */
+enum class Color { red, green };
+
 /** Values of many kinds. */
 class Kinds {
  public:
@@ -81,4 +84,8 @@ class Kinds {
   int check(int v) const;
   /** @return An Opaque. */
   Opaque opaque() const;
+  /** @return The colour after c. */
+  Color paint(Color c) const;
+  /** @return The first n characters at p, which needn't be NUL-terminated. */
+  std::string prefix(const char* p, std::size_t n) const;
 };

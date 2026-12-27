@@ -44,6 +44,13 @@ std::size_t Recorder::count() const { return kinds_.count(std::vector<int>(3, 1)
 
 Meters Recorder::lengthen() const { return kinds_.lengthen(Meters(2.5)); }
 
+Color Recorder::paint() const { return kinds_.paint(Color::red); }
+
+std::string Recorder::prefix() const {
+  static const char letters[] = {'a', 'b', 'c', 'x'};  // no NUL anywhere
+  return kinds_.prefix(letters, 3);
+}
+
 int Recorder::guarded() const {
   try {
     return kinds_.check(12);

@@ -1,4 +1,4 @@
-{"surface": {"run": ["python", "-m", "replay", "--surface"]}, "implementation": {"run": ["python", "-m", "replay", "--implementation"]}, "imports": ["import kinds", "from init_proof import setup, teardown"], "init": {"setup": "setup()", "teardown": "teardown()"}, "description": "Stage 3c: values of types the code defines, named through an import of the module."}
+{"surface": {"run": ["python", "-m", "replay", "--surface"]}, "implementation": {"run": ["python", "-m", "replay", "--implementation"]}, "imports": ["import kinds", "import math", "from init_proof import setup, teardown"], "init": {"setup": "setup()", "teardown": "teardown()"}, "description": "Stage 3c: values of types the code defines, named through an import of the module."}
 {"fn": "kinds.Kinds.__init__", "ctor": {"set": "k"}}
 {"obj": {"get": "k"}, "fn": "kinds.Kinds.tag", "pargs": [{"type": "kinds.Name", "value": "started"}], "result": {"type": "kinds.Name", "expected": "started"}}
 {"obj": {"get": "k"}, "fn": "kinds.Kinds.tag", "pargs": [{"type": "kinds.Name", "pargs": ["x"]}], "result": {"type": "kinds.Name", "pargs": ["x"]}, "description": "made by its constructor's arguments"}
@@ -8,3 +8,5 @@
 {"obj": {"get": "k"}, "fn": "kinds.Kinds.table", "result": {"type": "dict", "expected": [[1, "one"], [2, "two"]]}}
 {"obj": {"get": "k"}, "fn": "kinds.Kinds.check", "pargs": [12], "exception": {"type": "kinds.Overflow", "pargs": [12]}, "msg": "overflow 12"}
 {"obj": {"get": "k"}, "fn": "kinds.Kinds.check", "pargs": [5], "result": 5}
+{"obj": {"get": "k"}, "fn": "kinds.Kinds.ratio", "result": {"expected": 0.3, "compare": {"fn": "math.isclose", "pargs": [{"actual": true}, {"expected": true}], "result": true}}, "description": "0.1 + 0.2, which == would not find equal to 0.3"}
+{"obj": {"get": "k"}, "fn": "kinds.Kinds.paint", "pargs": [{"symbol": "kinds.Color.RED"}], "result": {"symbol": "kinds.Color.GREEN"}}

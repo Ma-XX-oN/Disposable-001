@@ -1,6 +1,14 @@
 """Kinds as RWF-API: define leaves it: the constructors written, the rest not yet."""
 
+import enum
+
 import replay
+
+
+class Color(enum.Enum):
+  """Colours: a recording writes one by its name, {"symbol": "Color.RED"}."""
+  RED = 1
+  GREEN = 2
 
 
 class Name:
@@ -49,4 +57,13 @@ class Kinds:
     raise replay.NotImplemented
 
   def check(self, value):
+    raise replay.NotImplemented
+
+  def ratio(self):
+    raise replay.NotImplemented
+
+  def near(self, value):
+    raise replay.NotImplemented
+
+  def paint(self, color):
     raise replay.NotImplemented

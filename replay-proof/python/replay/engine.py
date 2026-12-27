@@ -25,6 +25,7 @@ import copy
 import json
 import math
 import os
+import re
 import sys
 import typing
 
@@ -105,12 +106,60 @@ def same_value(expected, actual):
 
 
 FORM_KEYS = ('set', 'get', 'copy', 'move', 'fn', 'obj')
+QUALIFIERS = ('type', 'epsilon', 'compare')
+QUALIFIED = re.compile(r'^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*$')
+PLACEHOLDERS = ('actual', 'expected', 'value')
 
 
 def is_typed(form):
-  """Whether a form is a value written with `type` or `epsilon` (REPLAY.md "Values")."""
-  return (isinstance(form, dict) and ('type' in form or 'epsilon' in form)
+  """Whether a form is a value written with `type`, `epsilon` or `compare` (REPLAY.md "Values")."""
+  return (isinstance(form, dict) and any(k in form for k in QUALIFIERS)
           and not any(k in form for k in FORM_KEYS))
+
+
+def is_symbol(form):
+  """Whether a form is a constant written by its name, {"symbol": ...}."""
+  return isinstance(form, dict) and 'symbol' in form
+
+
+def placeholder(form):
+  """'actual', 'expected' or 'value' for a placeholder such as {"actual": true}, else None."""
+  if isinstance(form, dict) and len(form) == 1:
+    key = next(iter(form))
+    if key in PLACEHOLDERS and form[key] is True:
+      return key
+  return None
+
+
+def dicts(value):
+  """Every dict in a recording value, outermost first."""
+  if isinstance(value, dict):
+    yield value
+    for v in value.values():
+      yield from dicts(v)
+  elif isinstance(value, list):
+    for v in value:
+      yield from dicts(v)
+
+
+def check_forms(rec, number):
+  """A `symbol` or `compare` anywhere in a record must be well formed: ERROR otherwise."""
+  for form in dicts(rec):
+    if 'symbol' in form and (len(form) != 1 or not isinstance(form['symbol'], str)
+                             or not QUALIFIED.match(form['symbol'])):
+      raise RecordingError(f'recording line {number}: {json.dumps(form)}: a symbol is a qualified '
+                           'name and nothing else')
+    if 'compare' in form:
+      cmp = form['compare']
+      if not isinstance(cmp, dict) or not isinstance(cmp.get('fn'), str) or not QUALIFIED.match(cmp['fn']):
+        raise RecordingError(f'recording line {number}: compare {json.dumps(cmp)}: "fn" must name a '
+                             'function, and nothing else')
+      if 'result' not in cmp:
+        raise RecordingError(f'recording line {number}: compare {json.dumps(cmp)}: its "result" says '
+                             'what the call must return')
+      if isinstance(cmp['result'], dict) and any(k in cmp['result'] for k in FORM_KEYS):
+        raise RecordingError(f'recording line {number}: compare {json.dumps(cmp)}: the proof handles a '
+                             'value, or a compare of its own, as its result')
 
 
 def jsonable(value):
@@ -155,6 +204,7 @@ class Engine:
       raise RecordingError(f'unknown view {view!r}')
     self.config, self.records = load_recording(recording_path)
     for number, rec in enumerate(self.records, 2):
+      check_forms(rec, number)
       if uses_move(rec):
         raise RecordingError(f'recording line {number}: "move" needs a language with a standard way '
                              'to move objects, and Python has none')
@@ -232,8 +282,24 @@ class Engine:
       cls, attr = self.resolve(fid)
       hook.wrap_function(cls, attr, fid, self)
 
+  def symbol(self, name):
+    """The constant a `symbol` names after the recording's imports; ERROR if there is none."""
+    value = self.lookup_name(name)
+    if value is MISSING:
+      raise RecordingError(f'{name} is not a name the recording\'s imports make visible')
+    return value
+
+  def comparer(self, name):
+    """The function a `compare` names after the recording's imports; ERROR if there is none."""
+    fn = self.lookup_name(name)
+    if not callable(fn):
+      raise RecordingError(f'compare: {name} is not a function the recording\'s imports make visible')
+    return fn
+
   def value(self, form):
     """The Python value a recorded value stands for; forms nest (REPLAY.md "Values")."""
+    if is_symbol(form):
+      return self.symbol(form['symbol'])
     if is_typed(form):
       return self.build_value(form, 'value' if 'value' in form else 'expected')
     if isinstance(form, dict) and 'get' in form:
@@ -256,13 +322,16 @@ class Engine:
     return cls(self.value(form[key]))
 
   def typed_matches(self, form, actual, key):
-    """Whether a value matches a typed form's `key`: its type exactly, then its value, or within `epsilon`."""
+    """Whether a value matches a typed form's `key`: its type exactly, then by `compare`, within
+    `epsilon`, or by value."""
+    cls = self.class_named(form['type']) if 'type' in form else None
+    if cls is not None and type(actual) is not cls:
+      return False
+    if 'compare' in form:
+      return self.compare_matches(form, actual, key)
     if 'epsilon' in form:
       return (isinstance(actual, (int, float)) and not isinstance(actual, bool)
               and abs(actual - form[key]) <= form['epsilon'])
-    cls = self.class_named(form['type'])
-    if type(actual) is not cls:
-      return False
     if key not in form and 'pargs' not in form:
       return True
     want = self.build_value(form, key)
@@ -270,8 +339,54 @@ class Engine:
       return math.isnan(actual)
     return actual == want
 
+  def compare_matches(self, form, actual, key):
+    """Whether the call in a form's `compare`, its placeholders filled in, returns what its `result` says.
+
+    `{"actual": true}` stands for the actual value, and `{"expected": true}` or
+    `{"value": true}` for the form's `key`, which must be the one it names. An
+    exception from the call is an ERROR, as a C++ compare that doesn't compile
+    is.
+    """
+    cmp = form['compare']
+
+    def arg(a):
+      kind = placeholder(a)
+      if kind == 'actual':
+        return actual
+      if kind is not None:
+        if kind != key:
+          raise RecordingError(f'compare {cmp["fn"]}: {{"{kind}": true}} stands for a "{kind}", '
+                               f'but the value compared is the form\'s "{key}"')
+        return self.build_value(form, key)
+      return self.value(a)
+
+    fn = self.comparer(cmp['fn'])
+    args = [arg(a) for a in cmp.get('pargs', [])]
+    kwargs = {k: arg(v) for k, v in cmp.get('nargs', {}).items()}
+    was, self.internal = self.internal, True
+    try:
+      got = fn(*args, **kwargs)
+    except Exception as e:  # pylint: disable=broad-except
+      raise RecordingError(f'compare {cmp["fn"]} raised {type(e).__name__}: {e}') from e
+    finally:
+      self.internal = was
+    return self.result_matches(cmp['result'], got)
+
+  def result_matches(self, form, actual):
+    """Whether a compare call's result matches its `result`: a value, or a compare of its own."""
+    if is_typed(form):
+      return self.typed_matches(form, actual, 'expected')
+    return self.plain_matches(form, actual)
+
+  def plain_matches(self, form, actual):
+    """Whether a value matches a plain form: the constant a `symbol` names, or a JSON value, exactly."""
+    if is_symbol(form):
+      want = self.symbol(form['symbol'])
+      return type(actual) is type(want) and actual == want
+    return same_value(form, actual)
+
   def check_names(self):
-    """Every function and class a record names must exist: ERROR otherwise."""
+    """Every function, class and constant a record names must exist: ERROR otherwise."""
     def check_entry(entry):
       self.resolve(entry['fn'])
       result = entry.get('result')
@@ -288,6 +403,11 @@ class Engine:
         check_entry(call)
     for rec in self.records:
       check_entry(rec)
+      for form in dicts(rec):
+        if 'symbol' in form:
+          self.symbol(form['symbol'])
+        if 'compare' in form:
+          self.comparer(form['compare']['fn'])
 
   # -- failures and results -----------------------------------------------------
 
@@ -362,16 +482,18 @@ class Engine:
     if isinstance(form, dict) and 'set' in form:  # out or in/out: only what goes in is checked here
       if 'value' not in form:
         return True
-      return self.typed_matches(form, actual, 'value') if 'type' in form else same_value(form['value'], actual)
+      if any(k in form for k in QUALIFIERS):
+        return self.typed_matches(form, actual, 'value')
+      return self.plain_matches(form['value'], actual)
     if is_typed(form):
       return self.typed_matches(form, actual, 'value')
-    return same_value(form, actual)
+    return self.plain_matches(form, actual)
 
   def out_matches(self, form, actual):
     """Whether an out parameter's value afterwards matches its `expected`."""
-    if 'type' in form or 'epsilon' in form:
+    if any(k in form for k in QUALIFIERS):
       return self.typed_matches(form, actual, 'expected')
-    return same_value(form['expected'], actual)
+    return self.plain_matches(form['expected'], actual)
 
   def check_copies(self, rec, args, call, actual):
     """Each argument recorded as a copy must not be the named object (REPLAY.md "Names")."""
@@ -432,7 +554,7 @@ class Engine:
         self.copied(form['copy'], actual, call)
       self.run_checks(form, actual, call)
       return
-    if not (self.typed_matches(form, actual, 'expected') if is_typed(form) else same_value(form, actual)):
+    if not (self.typed_matches(form, actual, 'expected') if is_typed(form) else self.plain_matches(form, actual)):
       self.fail('result_mismatch', f'expected {form!r}, got {jsonable(actual)!r}',
                 call, form, got, check=check)
 
@@ -500,7 +622,7 @@ class Engine:
       else:
         self.copied(form['copy'], value, call)
       return value
-    return form
+    return self.value(form)
 
   # -- exceptions -----------------------------------------------------------------
 

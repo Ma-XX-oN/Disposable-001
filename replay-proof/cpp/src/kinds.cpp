@@ -57,3 +57,7 @@ int Kinds::check(int v) const {
 }
 
 Opaque Kinds::opaque() const { return Opaque{1}; }
+
+Color Kinds::paint(Color c) const { return c == Color::red ? Color::green : Color::red; }
+
+std::string Kinds::prefix(const char* p, std::size_t n) const { return std::string(p, n); }
