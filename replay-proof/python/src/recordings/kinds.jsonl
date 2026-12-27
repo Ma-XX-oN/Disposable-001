@@ -1,0 +1,10 @@
+{"surface": {"run": ["python", "-m", "replay", "--surface"]}, "implementation": {"run": ["python", "-m", "replay", "--implementation"]}, "imports": ["import kinds", "from init_proof import setup, teardown"], "init": {"setup": "setup()", "teardown": "teardown()"}, "description": "Stage 3c: values of types the code defines, named through an import of the module."}
+{"fn": "kinds.Kinds.__init__", "ctor": {"set": "k"}}
+{"obj": {"get": "k"}, "fn": "kinds.Kinds.tag", "pargs": [{"type": "kinds.Name", "value": "started"}], "result": {"type": "kinds.Name", "expected": "started"}}
+{"obj": {"get": "k"}, "fn": "kinds.Kinds.tag", "pargs": [{"type": "kinds.Name", "pargs": ["x"]}], "result": {"type": "kinds.Name", "pargs": ["x"]}, "description": "made by its constructor's arguments"}
+{"obj": {"get": "k"}, "fn": "kinds.Kinds.pair", "pargs": [1, "one"], "result": {"type": "tuple", "expected": [1, "one"]}}
+{"obj": {"get": "k"}, "fn": "kinds.Kinds.unique", "pargs": [[3, 1, 3]], "result": {"type": "set", "expected": [1, 3]}}
+{"obj": {"get": "k"}, "fn": "kinds.Kinds.raw", "pargs": [[104, 105]], "result": {"type": "bytes", "expected": [104, 105]}}
+{"obj": {"get": "k"}, "fn": "kinds.Kinds.table", "result": {"type": "dict", "expected": [[1, "one"], [2, "two"]]}}
+{"obj": {"get": "k"}, "fn": "kinds.Kinds.check", "pargs": [12], "exception": {"type": "kinds.Overflow", "pargs": [12]}, "msg": "overflow 12"}
+{"obj": {"get": "k"}, "fn": "kinds.Kinds.check", "pargs": [5], "result": 5}

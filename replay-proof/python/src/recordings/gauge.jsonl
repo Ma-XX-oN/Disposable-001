@@ -1,4 +1,4 @@
-{"surface": {"run": ["python", "-m", "replay", "--surface", "gauge.py", "meter.py"]}, "implementation": {"run": ["python", "-m", "replay", "--implementation", "gauge.py", "meter.py"]}, "init": {"file": "init_proof.py", "setup": "setup()", "teardown": "teardown()"}}
+{"surface": {"run": ["python", "-m", "replay", "--surface"]}, "implementation": {"run": ["python", "-m", "replay", "--implementation"]}, "imports": ["from meter import Meter", "from gauge import Gauge", "from init_proof import setup, teardown"], "init": {"setup": "setup()", "teardown": "teardown()"}}
 {"fn": "Meter.__init__", "pargs": [[1, 5]], "ctor": {"set": "m"}}
 {"fn": "Gauge.__init__", "pargs": [{"get": "m"}], "ctor": {"set": "g"}}
 {"obj": {"get": "g"}, "fn": "Gauge.width", "result": 4, "calls": [{"obj": {"get": "m"}, "fn": "Meter.bounds", "result": {"type": "tuple", "expected": [1, 5]}}]}

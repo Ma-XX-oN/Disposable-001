@@ -1,0 +1,58 @@
+"""Kinds: values of types the code defines, the API below the Recorder (stage 3c)."""
+
+
+class Name:
+  """A value of the code's own: equal when its text is."""
+
+  def __init__(self, text):
+    self.text = text
+
+  def __eq__(self, other):
+    return isinstance(other, Name) and self.text == other.text
+
+  def __hash__(self):
+    return hash(self.text)
+
+  def __repr__(self):
+    return f'Name({self.text!r})'
+
+
+class Overflow(Exception):
+  """Raised for a value over 9; its constructor takes the value."""
+
+  def __init__(self, code):
+    super().__init__(f'overflow {code}')
+    self.code = code
+
+
+class Kinds:
+  """Values of several kinds."""
+
+  def __init__(self):
+    pass
+
+  def tag(self, name):
+    """A Name with the same text."""
+    return Name(name.text)
+
+  def pair(self, a, b):
+    """A tuple."""
+    return (a, b)
+
+  def unique(self, values):
+    """A set."""
+    return set(values)
+
+  def raw(self, values):
+    """bytes."""
+    return bytes(values)
+
+  def table(self):
+    """A dict whose keys aren't strings."""
+    return {1: 'one', 2: 'two'}
+
+  def check(self, value):
+    """value; raises Overflow(value) when it's over 9."""
+    if value > 9:
+      raise Overflow(value)
+    return value

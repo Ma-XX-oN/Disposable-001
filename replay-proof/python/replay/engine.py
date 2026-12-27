@@ -50,6 +50,15 @@ class RecordingError(BaseException):
   """
 
 
+def without_descriptions(value):
+  """A recording value with every `description` removed: free text Replay ignores."""
+  if isinstance(value, dict):
+    return {k: without_descriptions(v) for k, v in value.items() if k != 'description'}
+  if isinstance(value, list):
+    return [without_descriptions(v) for v in value]
+  return value
+
+
 def load_recording(path):
   """Return (configuration record, top-level records) from a JSONL file."""
   records = []
@@ -57,7 +66,7 @@ def load_recording(path):
     for number, line in enumerate(f, 1):
       if line.strip():
         try:
-          records.append(json.loads(line))
+          records.append(without_descriptions(json.loads(line)))
         except json.JSONDecodeError as e:
           raise RecordingError(f'recording line {number}, column {e.colno}: {e.msg}') from e
   if not records:
@@ -95,7 +104,6 @@ def same_value(expected, actual):
   return False
 
 
-TYPED = {'tuple': tuple, 'set': set, 'frozenset': frozenset, 'bytes': bytes, 'dict': dict, 'float': float}
 FORM_KEYS = ('set', 'get', 'copy', 'move', 'fn', 'obj')
 
 
@@ -103,39 +111,6 @@ def is_typed(form):
   """Whether a form is a value written with `type` or `epsilon` (REPLAY.md "Values")."""
   return (isinstance(form, dict) and ('type' in form or 'epsilon' in form)
           and not any(k in form for k in FORM_KEYS))
-
-
-def build_value(form, key):
-  """The Python value a form's `key` (expected or value) stands for."""
-  want = form.get(key)
-  kind = form.get('type')
-  if kind == 'tuple':
-    return tuple(want)
-  if kind in ('set', 'frozenset', 'bytes'):
-    return TYPED[kind](want)
-  if kind == 'dict':
-    return {k: v for k, v in want}
-  if kind == 'float':
-    if isinstance(want, str):
-      return {'NaN': math.nan, 'Infinity': math.inf, '-Infinity': -math.inf}[want]
-    return float(want)
-  return copy.deepcopy(want)
-
-
-def typed_matches(form, actual, key):
-  """Whether a value matches a typed form's `key`: its type exactly, then its value, or within `epsilon`."""
-  if 'epsilon' in form:
-    return (isinstance(actual, (int, float)) and not isinstance(actual, bool)
-            and abs(actual - form[key]) <= form['epsilon'])
-  kind = form['type']
-  cls = TYPED.get(kind)
-  same_type = type(actual) is cls if cls else type(actual).__name__ == kind
-  if key not in form or not same_type:
-    return same_type
-  want = build_value(form, key)
-  if kind == 'float':
-    return (math.isnan(want) and math.isnan(actual)) or actual == want
-  return actual == want if cls else same_value(want, actual)
 
 
 def jsonable(value):
@@ -201,7 +176,7 @@ class Engine:
     self.result_value = MISSING
     self.members = []         # dotted names bound in this record, checked when it ends
     self.copies = []          # (dotted name, source, call label) copied in this record
-    self.classes = {}         # class name -> class, from the code under test
+    self.namespace = {}       # what the recording's imports bound: its names resolve here
 
   # -- set-up -----------------------------------------------------------------
 
@@ -225,30 +200,75 @@ class Engine:
         count += len(rec.get('calls', [])) + (1 if is_call(rec.get('result')) else 0)
     return count
 
-  def find_classes(self, root):
-    """Classes defined in the code under test's loaded modules."""
-    for module in list(sys.modules.values()):
-      path = getattr(module, '__file__', None)
-      if not path or not os.path.abspath(path).startswith(root):
-        continue
-      for value in vars(module).values():
-        if isinstance(value, type) and value.__module__ == module.__name__:
-          self.classes.setdefault(value.__qualname__, value)
+  def lookup_name(self, dotted):
+    """What a dotted name means after the recording's imports, or MISSING."""
+    first, *rest = dotted.split('.')
+    value = self.namespace.get(first, getattr(builtins, first, MISSING))
+    for part in rest:
+      if value is MISSING:
+        break
+      value = getattr(value, part, MISSING)
+    return value
 
   def resolve(self, fid):
     """(class, attribute) for an identifier such as Stack.push; ERROR if unknown."""
     cls_name, _, attr = fid.rpartition('.')
-    cls = self.classes.get(cls_name)
-    if cls is None or attr not in vars(cls):
-      raise RecordingError(f'{fid} is not a function in the code under test')
+    cls = self.lookup_name(cls_name) if cls_name else MISSING
+    if not isinstance(cls, type) or attr not in vars(cls):
+      raise RecordingError(f'{fid} is not a function the recording\'s imports make visible')
     return cls, attr
 
   def class_named(self, name):
-    """A class of the code under test, or a built-in one; ERROR if unknown."""
-    cls = self.classes.get(name) or getattr(builtins, name, None)
+    """A class the recording's imports make visible, or a built-in one; ERROR if unknown."""
+    cls = self.lookup_name(name)
     if not isinstance(cls, type):
-      raise RecordingError(f'{name} is not a class in the code under test')
+      raise RecordingError(f'{name} is not a class the recording\'s imports make visible')
     return cls
+
+  def wrap(self, ids):
+    """Wrap, through their names, intercepted functions the import hook didn't reach."""
+    from replay import hook  # pylint: disable=import-outside-toplevel
+    for fid in ids:
+      cls, attr = self.resolve(fid)
+      hook.wrap_function(cls, attr, fid, self)
+
+  def value(self, form):
+    """The Python value a recorded value stands for; forms nest (REPLAY.md "Values")."""
+    if is_typed(form):
+      return self.build_value(form, 'value' if 'value' in form else 'expected')
+    if isinstance(form, dict) and 'get' in form:
+      return self.get(form['get'])
+    if isinstance(form, list):
+      return [self.value(e) for e in form]
+    if isinstance(form, dict):
+      return {k: self.value(v) for k, v in form.items()}
+    return form
+
+  def build_value(self, form, key):
+    """A typed form's value: T(v) from `key`, or T(*pargs); an `epsilon` form's number."""
+    if 'type' not in form:
+      return self.value(form.get(key))
+    cls = self.class_named(form['type'])
+    if 'pargs' in form:
+      return cls(*[self.value(a) for a in form['pargs']])
+    if key not in form:
+      return None
+    return cls(self.value(form[key]))
+
+  def typed_matches(self, form, actual, key):
+    """Whether a value matches a typed form's `key`: its type exactly, then its value, or within `epsilon`."""
+    if 'epsilon' in form:
+      return (isinstance(actual, (int, float)) and not isinstance(actual, bool)
+              and abs(actual - form[key]) <= form['epsilon'])
+    cls = self.class_named(form['type'])
+    if type(actual) is not cls:
+      return False
+    if key not in form and 'pargs' not in form:
+      return True
+    want = self.build_value(form, key)
+    if cls is float and math.isnan(want):
+      return math.isnan(actual)
+    return actual == want
 
   def check_names(self):
     """Every function and class a record names must exist: ERROR otherwise."""
@@ -326,12 +346,10 @@ class Engine:
       return copy.copy(self.get(form['copy']))
     if isinstance(form, dict) and 'set' in form:  # out or in/out: a container the function fills
       if 'value' in form:
-        return build_value(form, 'value')
-      empty = build_value(form, 'expected') if 'type' in form else form.get('expected')
+        return self.build_value(form, 'value')
+      empty = self.build_value(form, 'expected') if 'type' in form else form.get('expected')
       return type(empty)() if isinstance(empty, (list, dict, set)) else None
-    if is_typed(form):
-      return build_value(form, 'value')
-    return form
+    return self.value(form)
 
   def matches(self, form, actual):
     """Whether an actual argument matches its recorded form."""
@@ -344,15 +362,15 @@ class Engine:
     if isinstance(form, dict) and 'set' in form:  # out or in/out: only what goes in is checked here
       if 'value' not in form:
         return True
-      return typed_matches(form, actual, 'value') if 'type' in form else same_value(form['value'], actual)
+      return self.typed_matches(form, actual, 'value') if 'type' in form else same_value(form['value'], actual)
     if is_typed(form):
-      return typed_matches(form, actual, 'value')
+      return self.typed_matches(form, actual, 'value')
     return same_value(form, actual)
 
   def out_matches(self, form, actual):
     """Whether an out parameter's value afterwards matches its `expected`."""
     if 'type' in form or 'epsilon' in form:
-      return typed_matches(form, actual, 'expected')
+      return self.typed_matches(form, actual, 'expected')
     return same_value(form['expected'], actual)
 
   def check_copies(self, rec, args, call, actual):
@@ -380,7 +398,7 @@ class Engine:
     """After a played-back call: each out or in/out parameter's `expected` written into what was passed."""
     for k, form in enumerate(rec.get('pargs', [])):
       if isinstance(form, dict) and 'set' in form and 'expected' in form:
-        target, value = args[k], build_value(form, 'expected')
+        target, value = args[k], self.build_value(form, 'expected')
         if isinstance(target, list):
           target[:] = value
         elif isinstance(target, (dict, set)):
@@ -414,7 +432,7 @@ class Engine:
         self.copied(form['copy'], actual, call)
       self.run_checks(form, actual, call)
       return
-    if not (typed_matches(form, actual, 'expected') if is_typed(form) else same_value(form, actual)):
+    if not (self.typed_matches(form, actual, 'expected') if is_typed(form) else same_value(form, actual)):
       self.fail('result_mismatch', f'expected {form!r}, got {jsonable(actual)!r}',
                 call, form, got, check=check)
 
@@ -467,10 +485,10 @@ class Engine:
     if isinstance(form, dict) and 'get' in form:
       return self.get(form['get'])
     if is_typed(form):
-      return build_value(form, 'expected')
+      return self.build_value(form, 'expected')
     if isinstance(form, dict) and ('set' in form or 'copy' in form):
-      if 'expected' in form:
-        value = build_value(form, 'expected')
+      if 'expected' in form or 'pargs' in form:
+        value = self.build_value(form, 'expected')
       else:
         cls = self.class_named(form['type']) if 'type' in form else self.return_class(original)
         if cls is None:
@@ -487,8 +505,11 @@ class Engine:
   # -- exceptions -----------------------------------------------------------------
 
   def exception_class(self, form):
-    """The class an `exception` names: a type, or a constructor call's class."""
-    name = form['fn'].rpartition('.')[0] if isinstance(form, dict) else form
+    """The class an `exception` names: a type, or a value of its type."""
+    if isinstance(form, dict) and 'type' not in form:
+      raise RecordingError(f'exception {form!r}: write it as its type, or as a value with "type" '
+                           '(the constructor-call form is retired)')
+    name = form['type'] if isinstance(form, dict) else form
     cls = self.class_named(name)
     if not issubclass(cls, BaseException):
       raise RecordingError(f'{name} is not an exception class')
@@ -509,9 +530,8 @@ class Engine:
     """The exception a played-back call raises (REPLAY.md "Played-back exceptions")."""
     form = rec['exception']
     cls = self.exception_class(form)
-    if isinstance(form, dict):  # a constructor call: the real constructor
-      return cls(*[self.argument(a) for a in form.get('pargs', [])],
-                 **{k: self.argument(v) for k, v in form.get('nargs', {}).items()})
+    if isinstance(form, dict):  # a value of its type: the real constructor
+      return self.build_value(form, 'value')
     if 'msg' in rec:
       return BaseException.__new__(cls, rec['msg'])
     return BaseException.__new__(cls)

@@ -1,0 +1,9 @@
+{"surface": {"run": ["python", "-m", "replay", "--surface"]}, "implementation": {"run": ["python", "-m", "replay", "--implementation"]}, "imports": ["from kinds import Kinds, Name, Overflow", "from recorder import Recorder", "from init_proof import setup, teardown"], "init": {"setup": "setup()", "teardown": "teardown()"}}
+{"fn": "Kinds.__init__", "ctor": {"set": "k"}}
+{"fn": "Recorder.__init__", "pargs": [{"get": "k"}], "ctor": {"set": "r"}}
+{"obj": {"get": "r"}, "fn": "Recorder.tag", "result": {"obj": {"get": "k"}, "fn": "Kinds.tag", "pargs": [{"type": "Name", "value": "started"}], "result": {"type": "Name", "expected": "started"}}}
+{"obj": {"get": "r"}, "fn": "Recorder.pair", "result": {"obj": {"get": "k"}, "fn": "Kinds.pair", "pargs": [1, "one"], "result": {"type": "tuple", "expected": [1, "one"]}}}
+{"obj": {"get": "r"}, "fn": "Recorder.unique", "result": {"obj": {"get": "k"}, "fn": "Kinds.unique", "pargs": [[3, 1, 3]], "result": {"type": "set", "expected": [1, 3]}}}
+{"obj": {"get": "r"}, "fn": "Recorder.raw", "result": {"obj": {"get": "k"}, "fn": "Kinds.raw", "pargs": [[104, 105]], "result": {"type": "bytes", "expected": [104, 105]}}}
+{"obj": {"get": "r"}, "fn": "Recorder.table", "result": {"obj": {"get": "k"}, "fn": "Kinds.table", "result": {"type": "dict", "expected": [[1, "one"], [2, "two"]]}}}
+{"obj": {"get": "r"}, "fn": "Recorder.guarded", "result": -12, "calls": [{"obj": {"get": "k"}, "fn": "Kinds.check", "pargs": [12], "exception": {"type": "Overflow", "pargs": [12]}, "msg": "overflow 12"}]}

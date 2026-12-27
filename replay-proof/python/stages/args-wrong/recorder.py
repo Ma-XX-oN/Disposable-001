@@ -1,0 +1,34 @@
+"""Recorder with a bug: tag() passes another Name.
+
+Recorder: an API under test that passes Kinds values and returns what it gets back (stage 3c)."""
+
+from kinds import Name, Overflow
+
+
+class Recorder:
+  """Asks a Kinds for one value of each kind."""
+
+  def __init__(self, kinds):
+    self.kinds = kinds
+
+  def tag(self):
+    return self.kinds.tag(Name('stopped'))  # wrong: the recording says started
+
+  def pair(self):
+    return self.kinds.pair(1, 'one')
+
+  def unique(self):
+    return self.kinds.unique([3, 1, 3])
+
+  def raw(self):
+    return self.kinds.raw([104, 105])
+
+  def table(self):
+    return self.kinds.table()
+
+  def guarded(self):
+    """Kinds.check(12), or minus the code of the Overflow it raises."""
+    try:
+      return self.kinds.check(12)
+    except Overflow as e:
+      return -e.code

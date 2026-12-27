@@ -1,19 +1,20 @@
-"""Build helper for the C++ proof: python build.py <surface|implementation|production> <api-file>
+"""Build helper for the C++ proof: python build.py <surface|implementation|production>
 
 Generates the view's header from REPLAY_RECORDING with Replay's replay_gen.py,
-configures CMake, builds the code under test on its own, then the recording's
-init.file on its own, and then the view's runner. Writes a result to
-REPLAY_RESULT and exits nonzero when the build fails:
+configures CMake, builds the code under test on its own, then each of the
+recording's imports on its own, and then the view's runner. Writes a result
+to REPLAY_RESULT and exits nonzero when the build fails:
 
-- INCOMPLETE when the code under test or init.file doesn't compile;
+- INCOMPLETE when the code under test or one of the imports doesn't compile;
 - ERROR when the recording can't be turned into a map, or the map doesn't
-  compile against the code, which means the recording names something the
-  code doesn't have.
+  compile against the code: the recording names a function or member the
+  code doesn't have, or writes a value its type can't be made from.
 
 Replay's C++ files are in REPLAY_HOME; frida-gum's devkit in FRIDA_DEVKIT, or
 downloaded into Replay's .devkit/ folder.
 """
 
+import glob
 import json
 import os
 import platform
@@ -64,26 +65,29 @@ def run(cmd):
 
 
 def main():
-  view, api_file = sys.argv[1], sys.argv[2]
+  view = sys.argv[1]
   home = os.environ['REPLAY_HOME']
   os.makedirs(GENERATED, exist_ok=True)
-  init_file = ''
+  imports = []
   if view != 'production':
     code, out = run([sys.executable, os.path.join(home, 'replay_gen.py'), os.environ['REPLAY_RECORDING'], view,
                      os.path.join(GENERATED, f'replay_generated_{view}.h')])
     if code != 0:
       finish('ERROR', 'invalid_recording', out)
     with open(os.environ['REPLAY_RECORDING'], encoding='utf-8') as f:
-      init_file = json.loads(f.readline()).get('init', {}).get('file', '')
-  # init.file compiled on its own, so that its errors are INCOMPLETE too.
-  with open(os.path.join(GENERATED, 'init_check.cpp'), 'w', encoding='utf-8') as f:
-    f.write(f'#include "{init_file}"\n' if init_file else '// no init.file\n')
+      imports = json.loads(f.readline()).get('imports', [])
+  # Each import compiled on its own, so that its errors are INCOMPLETE too.
+  for old in glob.glob(os.path.join(GENERATED, 'import_check_*.cpp')):
+    os.remove(old)
+  for k, line in enumerate(imports or ['// no imports']):
+    with open(os.path.join(GENERATED, f'import_check_{k}.cpp'), 'w', encoding='utf-8') as f:
+      f.write(line + '\n')
   try:
     kit = devkit() if view == 'implementation' else ''
   except Exception as e:  # pylint: disable=broad-except
     finish('ERROR', 'no_devkit', f'could not get the frida-gum devkit: {e}')
   configure = ['cmake', '-S', HERE, '-B', BUILD, f'-DCMAKE_BUILD_TYPE={CONFIG}', f'-DREPLAY_HOME={home}',
-               f'-DAPI_FILE={api_file}', f'-DGENERATED_DIR={GENERATED}']
+               f'-DGENERATED_DIR={GENERATED}']
   if kit:
     configure.append(f'-DFRIDA_DEVKIT={kit}')
   code, out = run(configure)
@@ -96,13 +100,14 @@ def main():
   code, out = run(build + [f'code_{view}'])
   if code != 0:
     finish('INCOMPLETE', 'build_failed', out)
-  code, out = run(build + [f'init_{view}'])
+  code, out = run(build + [f'imports_{view}'])
   if code != 0:
-    finish('INCOMPLETE', 'init_build_failed', out)
+    finish('INCOMPLETE', 'import_build_failed', out)
   code, out = run(build + [view])
   if code != 0:
-    finish('ERROR', 'unknown_name', 'the map generated from the recording does not compile against the code: '
-           'the recording names a function or member the code does not have.\n' + out)
+    finish('ERROR', 'map_build_failed', 'the map generated from the recording does not compile against the code: '
+           'the recording names a function or member the code does not have, or writes a value its type '
+           'cannot be made from.\n' + out)
 
 
 if __name__ == '__main__':

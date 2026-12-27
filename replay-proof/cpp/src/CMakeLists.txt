@@ -8,14 +8,14 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded")
 
 set(REPLAY_HOME "" CACHE PATH "Replay's C++ files")
 set(FRIDA_DEVKIT "" CACHE PATH "Directory of the unpacked frida-gum devkit")
-set(API_FILE "stack.h" CACHE STRING "The surface's header, for the runner's API_FILE")
 set(GENERATED_DIR "" CACHE PATH "Where build.py writes the headers generated from the recording")
 
 foreach(config "" _DEBUG _RELEASE _RELWITHDEBINFO _MINSIZEREL)
   set(CMAKE_RUNTIME_OUTPUT_DIRECTORY${config} ${CMAKE_SOURCE_DIR}/bin)
 endforeach()
 
-set(CODE fixed_array.cpp stack.cpp connection.cpp ticket.cpp pool.cpp client.cpp keeper.cpp meter.cpp gauge.cpp depot.cpp borrower.cpp)
+set(CODE fixed_array.cpp stack.cpp connection.cpp ticket.cpp pool.cpp client.cpp keeper.cpp meter.cpp gauge.cpp depot.cpp borrower.cpp
+         kinds.cpp recorder.cpp)
 # Both views are built without optimisation or inlining: the implementation
 # view so that every call can be hooked, and both so that a skeleton's call
 # to replay_not_implemented() isn't a tail call, which would hide the
@@ -36,15 +36,15 @@ foreach(view surface implementation)
   target_include_directories(code_${view} PRIVATE ${REPLAY_HOME})
   target_compile_options(code_${view} PRIVATE ${NO_OPT})
 
-  # The recording's init.file on its own too, written by build.py.
-  add_library(init_${view} OBJECT ${GENERATED_DIR}/init_check.cpp)
-  target_include_directories(init_${view} PRIVATE ${REPLAY_HOME} ${CMAKE_SOURCE_DIR})
+  # Each of the recording's imports on its own too, written by build.py.
+  file(GLOB IMPORT_CHECKS ${GENERATED_DIR}/import_check_*.cpp)
+  add_library(imports_${view} OBJECT ${IMPORT_CHECKS})
+  target_include_directories(imports_${view} PRIVATE ${REPLAY_HOME} ${CMAKE_SOURCE_DIR})
 
   add_executable(${view} ${REPLAY_HOME}/runner.cpp ${REPLAY_HOME}/engine.cpp ${REPLAY_HOME}/symbols.cpp
                  $<TARGET_OBJECTS:code_${view}>)
   target_include_directories(${view} PRIVATE ${REPLAY_HOME} ${CMAKE_SOURCE_DIR} ${GENERATED_DIR})
-  target_compile_definitions(${view} PRIVATE "API_FILE=\"${API_FILE}\""
-                                             "REPLAY_GENERATED=\"replay_generated_${view}.h\"")
+  target_compile_definitions(${view} PRIVATE "REPLAY_GENERATED=\"replay_generated_${view}.h\"")
   target_compile_options(${view} PRIVATE ${NO_OPT})
   if(MSVC)
     target_compile_options(${view} PRIVATE /Zi)

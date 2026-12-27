@@ -1,4 +1,4 @@
-{"surface": {"run": ["python", "-m", "replay", "--surface", "meter.py"]}, "implementation": {"run": ["python", "-m", "replay", "--implementation", "meter.py"]}, "init": {"file": "init_proof.py", "setup": "setup()", "teardown": "teardown()"}}
+{"surface": {"run": ["python", "-m", "replay", "--surface"]}, "implementation": {"run": ["python", "-m", "replay", "--implementation"]}, "imports": ["from meter import Meter", "from init_proof import setup, teardown"], "init": {"setup": "setup()", "teardown": "teardown()"}}
 {"fn": "Meter.__init__", "pargs": [[1, 5]], "ctor": {"set": "m"}}
 {"obj": {"get": "m"}, "fn": "Meter.bounds", "result": {"type": "tuple", "expected": [1, 5]}}
 {"obj": {"get": "m"}, "fn": "Meter.tags", "result": {"type": "set", "expected": ["high", "low"]}}

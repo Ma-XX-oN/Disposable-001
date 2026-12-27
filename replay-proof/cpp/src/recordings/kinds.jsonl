@@ -1,0 +1,27 @@
+{"surface": {"build": ["python", "build.py", "surface"], "run": ["python", "run.py", "surface"]}, "implementation": {"build": ["python", "build.py", "implementation"], "run": ["python", "run.py", "implementation"]}, "imports": ["#include \"kinds.h\"", "#include \"init_proof.h\""], "init": {"setup": "proof_setup()", "teardown": "proof_teardown()"}, "symbol-table": {"K": "Kinds::Kinds()", "K.sum": "Kinds::sum(unsigned char, short, unsigned, long, unsigned long long) const", "K.scale": "Kinds::scale(float, long double) const", "K.next": "Kinds::next(char) const", "K.wide": "Kinds::wide(char32_t) const", "K.length": "Kinds::length(const char*) const", "K.label": "Kinds::label() const", "K.first": "Kinds::first(std::string_view) const", "K.tag": "Kinds::tag(rt::string_view) const", "K.total": "Kinds::total(std::array<int, 3>) const", "K.triple": "Kinds::triple(int) const", "K.entry": "Kinds::entry(int) const", "K.parts": "Kinds::parts() const", "K.unique": "Kinds::unique(const std::vector<int>&) const", "K.counts": "Kinds::counts(const std::vector<std::string>&) const", "K.names": "Kinds::names() const", "K.sizes": "Kinds::sizes() const", "K.find": "Kinds::find(int) const", "K.count": "Kinds::count(const std::vector<int>&) const", "K.lengthen": "Kinds::lengthen(Meters) const", "K.check": "Kinds::check(int) const", "K.opaque": "Kinds::opaque() const"}, "description": "Stage 3c: values of every kind, made as the program would make them."}
+{"fn": "K", "ctor": {"set": "k"}, "description": "the Kinds whose contract this is"}
+{"obj": {"get": "k"}, "fn": "K.sum", "pargs": [1, 2, 3, 4, 5], "result": 15}
+{"obj": {"get": "k"}, "fn": "K.scale", "pargs": [1.5, 2], "result": 3.0}
+{"obj": {"get": "k"}, "fn": "K.next", "pargs": ["a"], "result": "b"}
+{"obj": {"get": "k"}, "fn": "K.wide", "pargs": ["é"], "result": "ê"}
+{"obj": {"get": "k"}, "fn": "K.length", "pargs": ["hello"], "result": 5}
+{"obj": {"get": "k"}, "fn": "K.label", "result": "kinds"}
+{"obj": {"get": "k"}, "fn": "K.first", "pargs": ["two words"], "result": "two"}
+{"obj": {"get": "k"}, "fn": "K.tag", "pargs": ["started"], "result": "started"}
+{"obj": {"get": "k"}, "fn": "K.total", "pargs": [[1, 2, 3]], "result": 6}
+{"obj": {"get": "k"}, "fn": "K.triple", "pargs": [2], "result": [2, 2, 2]}
+{"obj": {"get": "k"}, "fn": "K.entry", "pargs": [1], "result": [1, "one"]}
+{"obj": {"get": "k"}, "fn": "K.parts", "result": [1, 2.5, "three"]}
+{"obj": {"get": "k"}, "fn": "K.unique", "pargs": [[3, 1, 3]], "result": [1, 3]}
+{"obj": {"get": "k"}, "fn": "K.counts", "pargs": [["a", "b", "a"]], "result": {"a": 2, "b": 1}}
+{"obj": {"get": "k"}, "fn": "K.names", "result": {"type": "std::map<int, std::string>", "expected": [[1, "one"], [2, "two"]], "description": "keys that aren't strings: key-value pairs"}}
+{"obj": {"get": "k"}, "fn": "K.sizes", "result": {"a": 1}}
+{"obj": {"get": "k"}, "fn": "K.find", "pargs": [3], "result": 3}
+{"obj": {"get": "k"}, "fn": "K.find", "pargs": [0], "result": null}
+{"obj": {"get": "k"}, "fn": "K.count", "pargs": [{"type": "std::vector<int>", "pargs": [3, 1]}], "result": 3}
+{"obj": {"get": "k"}, "fn": "K.lengthen", "pargs": [{"type": "Meters", "value": 2.5}], "result": {"type": "Meters", "value": 5.0}}
+{"obj": {"get": "k"}, "fn": "K.next", "pargs": [97], "result": 98, "description": "a character written as its code"}
+{"obj": {"get": "k"}, "fn": "K.count", "pargs": [{"type": "std::vector<int>", "value": [3, 1]}], "result": 2, "description": "braces: the elements 3 and 1"}
+{"obj": {"get": "k"}, "fn": "K.lengthen", "pargs": [{"type": "Meters", "pargs": [1.5]}], "result": {"type": "Meters", "pargs": [3.0]}}
+{"obj": {"get": "k"}, "fn": "K.check", "pargs": [12], "exception": {"type": "Overflow", "value": [12]}, "description": "an exception that is not a std::exception"}
+{"obj": {"get": "k"}, "fn": "K.check", "pargs": [5], "result": 5}

@@ -1,5 +1,5 @@
-// The recording's init.file: proof_setup() and proof_teardown() leave marker
-// files, so the proof can see that both ran.
+// Imported by the recordings for their init: proof_setup() and
+// proof_teardown() leave marker files, so the proof can see that both ran.
 
 #pragma once
 

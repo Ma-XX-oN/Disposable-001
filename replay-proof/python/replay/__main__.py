@@ -1,17 +1,18 @@
-"""The Python runner: python -m replay --surface|--implementation <surface-file> [<file>...]
+"""The Python runner: python -m replay --surface|--implementation
 
 The fixed template for every Python test (REPLAY.md "Build and run
 protocol"). Reads the recording from REPLAY_RECORDING, installs the import
-hook (implementation view only), imports `init.file`, the surface's file and
-any further files, for modules the surface's file doesn't import, from the
-repository root (the working directory), evaluates `setup`, runs the
-recording, evaluates `teardown`, and writes REPLAY_RESULT.
+hook (implementation view only), runs the recording's `imports` in a namespace
+of its own, from the repository root (the working directory), evaluates
+`setup` there, runs the recording, evaluates `teardown`, and writes
+REPLAY_RESULT. The recording's names resolve in that namespace, as code
+written after its imports would see them.
 
 Exit status: 0 PASS, 1 FAIL, 2 ERROR, 3 INCOMPLETE.
 """
 
 import argparse
-import importlib.util
+import ast
 import json
 import os
 import sys
@@ -29,21 +30,15 @@ def write(result):
   return EXIT[result['status']]
 
 
-def import_file(path):
-  """Import a source file of the code under test by path, unless it's already imported.
-
-  Importing it twice would make a second copy of its classes, which the
-  code's own `except` clauses and isinstance checks wouldn't match.
-  """
-  name = os.path.splitext(os.path.basename(path))[0]
-  loaded = sys.modules.get(name)
-  if loaded is not None and os.path.abspath(getattr(loaded, '__file__', None) or '') == os.path.abspath(path):
-    return loaded
-  spec = importlib.util.spec_from_file_location(name, path)
-  module = importlib.util.module_from_spec(spec)
-  sys.modules[name] = module
-  spec.loader.exec_module(module)
-  return module
+def single_import(entry):
+  """Whether an `imports` entry is one import statement and nothing else."""
+  if not isinstance(entry, str):
+    return False
+  try:
+    tree = ast.parse(entry)
+  except SyntaxError:
+    return False
+  return len(tree.body) == 1 and isinstance(tree.body[0], (ast.Import, ast.ImportFrom))
 
 
 def main(argv):
@@ -51,8 +46,6 @@ def main(argv):
   view = parser.add_mutually_exclusive_group(required=True)
   view.add_argument('--surface', dest='view', action='store_const', const='surface')
   view.add_argument('--implementation', dest='view', action='store_const', const='implementation')
-  parser.add_argument('surface_file')
-  parser.add_argument('more_files', nargs='*', help="modules the surface's file doesn't import")
   args = parser.parse_args(argv)
   root = os.path.abspath(os.getcwd())
   try:
@@ -60,36 +53,35 @@ def main(argv):
   except (OSError, ValueError, replay_engine.RecordingError) as e:
     return write({'status': 'ERROR', 'reason': 'invalid_recording', 'message': str(e)})
 
-  init = engine.config.get('init')
+  imports = engine.config.get('imports', [])
+  for entry in imports:
+    if not single_import(entry):
+      return write({'status': 'ERROR', 'reason': 'invalid_recording',
+                    'message': f'imports: {entry!r} is not a single import statement'})
+  init = engine.config.get('init', {})
   ids = engine.intercepted() if engine.implementation() else set()
   if ids:
     hook.install(root, engine, ids)
   sys.path.insert(0, root)
-  # init.file imported on its own, so that its errors have a reason of their own.
+  namespace = {'__name__': '__replay__'}
+  for entry in imports:
+    try:
+      exec(entry, namespace)  # pylint: disable=exec-used
+    except SyntaxError as e:
+      return write({'status': 'INCOMPLETE', 'reason': 'parse_failed', 'message': f'{entry}: {e}'})
+    except Exception:  # pylint: disable=broad-except
+      return write({'status': 'ERROR', 'reason': 'import_failed',
+                    'message': f'{entry}:\n{traceback.format_exc()}'})
+  engine.namespace = namespace
   try:
-    init_module = import_file(os.path.join(root, init['file'])) if init else None
-  except SyntaxError as e:
-    return write({'status': 'INCOMPLETE', 'reason': 'init_parse_failed', 'message': str(e)})
-  except Exception:  # pylint: disable=broad-except
-    return write({'status': 'ERROR', 'reason': 'init_import_failed',
-                  'message': traceback.format_exc()})
-  try:
-    for path in [args.surface_file] + args.more_files:
-      hook.wrap_module(import_file(os.path.join(root, path)), engine, ids)
-  except SyntaxError as e:
-    return write({'status': 'INCOMPLETE', 'reason': 'parse_failed', 'message': str(e)})
-  except Exception:  # pylint: disable=broad-except
-    return write({'status': 'ERROR', 'reason': 'import_failed',
-                  'message': traceback.format_exc()})
-  try:
-    engine.find_classes(root)
     engine.check_names()
+    engine.wrap(ids)
   except replay_engine.RecordingError as e:
     return write({'status': 'ERROR', 'reason': 'unknown_name', 'message': str(e)})
 
-  if init and init.get('setup'):
+  if init.get('setup'):
     try:
-      eval(init['setup'], vars(init_module))  # pylint: disable=eval-used
+      eval(init['setup'], namespace)  # pylint: disable=eval-used
     except Exception:  # pylint: disable=broad-except
       return write({'status': 'ERROR', 'reason': 'setup_failed',
                     'message': traceback.format_exc()})
@@ -98,9 +90,9 @@ def main(argv):
     engine.run()
   except replay_engine.RecordingError as e:
     error = {'status': 'ERROR', 'reason': 'invalid_recording', 'message': str(e)}
-  if init and init.get('teardown'):
+  if init.get('teardown'):
     try:
-      eval(init['teardown'], vars(init_module))  # pylint: disable=eval-used
+      eval(init['teardown'], namespace)  # pylint: disable=eval-used
     except Exception:  # pylint: disable=broad-except
       error = error or {'status': 'ERROR', 'reason': 'teardown_failed',
                         'message': traceback.format_exc()}

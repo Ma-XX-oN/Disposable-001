@@ -1,4 +1,4 @@
-{"surface": {"run": ["python", "-m", "replay", "--surface", "borrower.py", "depot.py"]}, "implementation": {"run": ["python", "-m", "replay", "--implementation", "borrower.py", "depot.py"]}, "init": {"file": "init_proof.py", "setup": "setup()", "teardown": "teardown()"}}
+{"surface": {"run": ["python", "-m", "replay", "--surface"]}, "implementation": {"run": ["python", "-m", "replay", "--implementation"]}, "imports": ["from connection import Connection", "from depot import Depot", "from borrower import Borrower", "from init_proof import setup, teardown"], "init": {"setup": "setup()", "teardown": "teardown()"}}
 {"fn": "Depot.__init__", "ctor": {"set": "d"}}
 {"fn": "Borrower.__init__", "pargs": [{"get": "d"}], "ctor": {"set": "b"}}
 {"obj": {"get": "b"}, "fn": "Borrower.lend", "calls": [{"obj": {"get": "d"}, "fn": "Depot.give_back", "pargs": [{"copy": "b.conn"}]}]}

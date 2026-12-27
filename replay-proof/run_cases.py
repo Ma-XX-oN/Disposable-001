@@ -91,8 +91,9 @@ CPP_CASES = [
    {'status': 'PASS'}, False),
   ('9b implementation, buffering Stack', 'stack-buffered', 'stack', 'implementation',
    {'status': 'FAIL', 'reason': 'missing_call', 'interaction': 2, 'call': 1}, False),
+  # The map generated from the recording names the misspelt function, so it doesn't compile.
   ('10 implementation, misspelt function', 'written', 'stack-bad-name', 'implementation',
-   {'status': 'ERROR', 'reason': 'unknown_name'}, False),
+   {'status': 'ERROR', 'reason': 'map_build_failed'}, False),
   ('11a Array contract, skeleton', 'array-skeleton', 'array', 'surface',
    {'status': 'FAIL', 'reason': 'not_implemented', 'interaction': 2,
     'actual.fn': 'Array::set(int, int)'}, False),
@@ -124,8 +125,8 @@ FAILURE_CASES = [
    {'status': 'ERROR', 'reason': 'teardown_failed'}, False),
   ('22 surface, a malformed recording line', 'written', 'stack-malformed', 'surface',
    {'status': 'ERROR', 'reason': 'invalid_recording'}, False),
-  ('23 surface, init file doesn\'t compile', 'init-broken', 'stack', 'surface',
-   {'status': 'INCOMPLETE', 'reason': Prefix('init_')}, False),
+  ('23 surface, the imported init file doesn\'t compile', 'init-broken', 'stack', 'surface',
+   {'status': 'INCOMPLETE'}, False),
 ]
 
 # Stage 2: a Client on a Pool of Connections: returned objects, check, copy
@@ -298,8 +299,59 @@ PY_STAGE3B = [
    {'status': 'FAIL', 'reason': 'result_mismatch', 'interaction': 8}, False),
 ]
 
-CASES = {'python': PY_CASES + FAILURE_CASES + PY_STAGE2 + PY_STAGE3A + PY_STAGE3B,
-         'cpp': CPP_CASES + FAILURE_CASES + CPP_STAGE2 + CPP_STAGE3A + CPP_STAGE3B}
+# Stage 3c: values made as the program would make them, named through the
+# recording's imports: a type of the code's own, `type` with `value` or
+# `pargs`, an exception of any type, and `description`.
+CPP_STAGE3C = [
+  ('61 Kinds contract', 'written', 'kinds', 'surface', {'status': 'PASS', 'verified': 26}, True),
+  ('62 Kinds contract, tag returns another string', 'tag-wrong', 'kinds', 'surface',
+   {'status': 'FAIL', 'reason': 'result_mismatch', 'interaction': 9, 'actual.result.type': 'rt::string_view'},
+   False),
+  ('63 Kinds contract, counts gives every word 1', 'counts-wrong', 'kinds', 'surface',
+   {'status': 'FAIL', 'reason': 'result_mismatch', 'interaction': 15, 'actual.result.a': 1}, False),
+  ('64 Recorder surface', 'written', 'recorder', 'surface', {'status': 'PASS', 'verified': 23}, True),
+  ('65 Recorder implementation, all written', 'written', 'recorder', 'implementation',
+   {'status': 'PASS', 'verified': 44, 'real_calls': 21, 'played_back': 0}, True),
+  ('66 Recorder implementation, Kinds a skeleton', 'kinds-skeleton', 'recorder', 'implementation',
+   {'status': 'PASS', 'verified': 44, 'real_calls': 0, 'played_back': 21}, True),
+  ('67 Recorder surface, Kinds a skeleton', 'kinds-skeleton', 'recorder', 'surface',
+   {'status': 'FAIL', 'reason': 'not_implemented', 'interaction': 3, 'actual.fn': Prefix('Kinds::sum(')}, False),
+  ('68 Recorder implementation, tag passes another string', 'args-wrong', 'recorder', 'implementation',
+   {'status': 'FAIL', 'reason': 'argument_mismatch', 'interaction': 10, 'call': 'result'}, False),
+  ('69 an explicit constructor written as a plain value', 'written', 'kinds-explicit', 'surface',
+   {'status': 'ERROR', 'reason': 'map_build_failed'}, False),
+  ('70 a value with no operator== checked', 'written', 'kinds-opaque', 'surface',
+   {'status': 'ERROR', 'reason': 'map_build_failed'}, False),
+  ('71 an import that isn\'t an include', 'written', 'kinds-bad-import', 'surface',
+   {'status': 'ERROR', 'reason': 'invalid_recording'}, False),
+  ('72 an import that doesn\'t compile', 'written', 'kinds-missing-import', 'surface',
+   {'status': 'INCOMPLETE', 'reason': 'import_build_failed'}, False),
+  ('73 two characters where a char goes', 'written', 'kinds-bad-char', 'surface',
+   {'status': 'ERROR', 'reason': 'invalid_recording'}, False),
+]
+
+PY_STAGE3C = [
+  ('61 Kinds contract, names through an import of the module', 'written', 'kinds', 'surface',
+   {'status': 'PASS', 'verified': 9}, True),
+  ('62 Kinds contract, tag changes the text', 'tag-wrong', 'kinds', 'surface',
+   {'status': 'FAIL', 'reason': 'result_mismatch', 'interaction': 2}, False),
+  ('64 Recorder surface', 'written', 'recorder', 'surface', {'status': 'PASS', 'verified': 8}, True),
+  ('65 Recorder implementation, all written', 'written', 'recorder', 'implementation',
+   {'status': 'PASS', 'verified': 14, 'real_calls': 6, 'played_back': 0}, True),
+  ('66 Recorder implementation, Kinds a skeleton', 'kinds-skeleton', 'recorder', 'implementation',
+   {'status': 'PASS', 'verified': 14, 'real_calls': 0, 'played_back': 6}, True),
+  ('67 Recorder surface, Kinds a skeleton', 'kinds-skeleton', 'recorder', 'surface',
+   {'status': 'FAIL', 'reason': 'not_implemented', 'interaction': 3, 'actual.fn': 'Kinds.tag'}, False),
+  ('68 Recorder implementation, tag passes another Name', 'args-wrong', 'recorder', 'implementation',
+   {'status': 'FAIL', 'reason': 'argument_mismatch', 'interaction': 3, 'call': 'result'}, False),
+  ('71 an import that isn\'t an import statement', 'written', 'kinds-bad-import', 'surface',
+   {'status': 'ERROR', 'reason': 'invalid_recording'}, False),
+  ('72 an import of a module that doesn\'t exist', 'written', 'kinds-missing-import', 'surface',
+   {'status': 'ERROR', 'reason': 'import_failed'}, False),
+]
+
+CASES = {'python': PY_CASES + FAILURE_CASES + PY_STAGE2 + PY_STAGE3A + PY_STAGE3B + PY_STAGE3C,
+         'cpp': CPP_CASES + FAILURE_CASES + CPP_STAGE2 + CPP_STAGE3A + CPP_STAGE3B + CPP_STAGE3C}
 
 
 def field(result, path):

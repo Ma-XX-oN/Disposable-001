@@ -5,30 +5,44 @@
 // The generated header builds a SymbolMap: one Entry per function the
 // recording names, made from a pointer to member (methods) or from the class
 // and parameter types (constructors, which have no address), and one
-// MemberEntry per dotted name.  It also holds a Builder per constructor a
-// played-back object is built with (`value`), and an ExceptionEntry per
-// exception the recording names.  In the implementation view
-// (REPLAY_INTERCEPT), an Entry also carries a hook: a member function of a
-// Hook class, whose `this` is really the hooked object, so it has the
-// original's calling convention on every ABI.  A type copied or moved into a
-// name gets hooks on its copy and move assignment operators.
+// MemberEntry per dotted name.  Every value the recording writes has a
+// ValueEntry, keyed by where it is in the recording, holding the code that
+// makes it as the program would (a function returning the value, compiled
+// from the JSON as a C++ literal, a braced list or a construction) and, where
+// it's checked, the code that compares it with operator== (REPLAY.md "C++
+// objects and constructors", Values).  Every exception the recording names
+// has an ExceptionEntry, with generated code to throw it and to catch that
+// type.  In the implementation view (REPLAY_INTERCEPT), an Entry also carries
+// a hook: a member function of a Hook class, whose `this` is really the
+// hooked object, so it has the original's calling convention on every ABI.  A
+// type copied or moved into a name gets hooks on its copy and move assignment
+// operators.
 
 #pragma once
 
 #include <Replay.hpp>
 
 #include <array>
+#include <cmath>
 #include <csetjmp>
 #include <cstddef>
 #include <cstring>
+#include <exception>
 #include <functional>
 #include <initializer_list>
+#include <limits>
+#include <map>
 #include <memory>
 #include <new>
+#include <optional>
+#include <set>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <type_traits>
 #include <typeinfo>
+#include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -43,106 +57,326 @@ namespace replay {
 template <class T>
 using Plain = std::remove_cv_t<std::remove_reference_t<T>>;
 
-// ---- values: JSON to and from C++ --------------------------------------------
+/** A type's name as the source writes it (engine.cpp). */
+std::string type_name(const std::type_info& type);
+[[noreturn]] void fail_error(const std::string& reason, const std::string& message);
 
-/** A type with no JSON form: an object, referred to by name. */
-template <class T, class Enable = void>
-struct Value {
-  static constexpr bool absent = true;
+/** While one exists, Replay itself is calling the code: hooks pass calls straight through. */
+class Internal {
+ public:
+  Internal();
+  ~Internal();
+  Internal(const Internal&) = delete;
+  Internal& operator=(const Internal&) = delete;
+
+ private:
+  bool previous_;
 };
+
+// ---- values written in a recording: literals the generated code uses ------------
+
+template <class T>
+struct IsChar : std::false_type {};
+template <> struct IsChar<char> : std::true_type {};
+template <> struct IsChar<signed char> : std::true_type {};
+template <> struct IsChar<unsigned char> : std::true_type {};
+template <> struct IsChar<wchar_t> : std::true_type {};
+template <> struct IsChar<char16_t> : std::true_type {};
+template <> struct IsChar<char32_t> : std::true_type {};
+template <class T>
+constexpr bool is_char_v = IsChar<std::remove_cv_t<T>>::value;
+
+/** The code point of a one-character UTF-8 string; ERROR for anything else (engine.cpp). */
+char32_t one_character(const char* s, std::size_t n);
+
+/**
+ * A JSON string at a position of type T: a character literal where T is a
+ * character type, otherwise the string literal itself, which then converts
+ * as it would in the program.
+ */
+template <class T, std::size_t N>
+decltype(auto) text(const char (&s)[N]) {
+  if constexpr (is_char_v<Plain<T>>)
+    return static_cast<Plain<T>>(one_character(s, N - 1));
+  else
+    return (s);
+}
+
+/** The element type of a container, for the elements of a braced list; void for anything else. */
+template <class T, class = void>
+struct ElemOf {
+  using type = void;
+};
+template <class T>
+struct ElemOf<T, std::void_t<typename T::value_type>> {
+  using type = typename T::value_type;
+};
+template <class T>
+using Elem = typename ElemOf<Plain<T>>::type;
+
+/** Equality as the code would test it; a C string compares by its characters, and NaN equals NaN. */
+template <class T>
+bool equals(const T& a, const T& b) {
+  if constexpr (std::is_same_v<T, const char*> || std::is_same_v<T, char*>)
+    return a == b || (a && b && std::strcmp(a, b) == 0);
+  else if constexpr (std::is_floating_point_v<T>)
+    return a == b || (std::isnan(a) && std::isnan(b));
+  else
+    return a == b;
+}
+
+/** A floating-point value within `epsilon` of `expected` (REPLAY.md "Values"). */
+template <class T>
+bool within(const T& a, long double expected, long double epsilon) {
+  return std::fabs(static_cast<long double>(a) - expected) <= epsilon;
+}
+
+// ---- writing values as JSON, for failure reports ----------------------------------
 
 template <class T, class = void>
-struct IsValue : std::true_type {};
+struct Writer {
+  static constexpr bool known = false;
+};
 template <class T>
-struct IsValue<T, std::void_t<decltype(Value<T>::absent)>> : std::false_type {};
+constexpr bool writable_v = Writer<Plain<T>>::known;
 
-/** Whether T has a JSON form (a value), rather than being an object. */
 template <class T>
-constexpr bool is_value_v = IsValue<Plain<T>>::value;
+Json write_json(const T& v);
 
-template <>
-struct Value<double> {
-  static Json to(double v) { return Json::number(v); }
-  static bool from(const Json& j, double& out) {
-    if (!j.is_number()) return false;
-    out = j.as_double();
-    return true;
+template <class T>
+struct Writer<T, std::enable_if_t<std::is_arithmetic_v<T>>> {
+  static constexpr bool known = true;
+  static Json write(T v) {
+    if constexpr (std::is_same_v<T, bool>) {
+      return Json::boolean(v);
+    } else if constexpr (std::is_same_v<T, char>) {
+      return Json(std::string(1, v));
+    } else if constexpr (std::is_integral_v<T>) {
+      if constexpr (std::is_unsigned_v<T> && sizeof(T) >= sizeof(long long)) {
+        if (v > static_cast<T>(std::numeric_limits<long long>::max())) return Json::number(static_cast<double>(v));
+      }
+      return Json(static_cast<long long>(v));
+    } else {
+      return Json::number(static_cast<double>(v));
+    }
   }
 };
-
-/** A vector of values is a JSON array. */
+template <>
+struct Writer<std::string> {
+  static constexpr bool known = true;
+  static Json write(const std::string& v) { return Json(v); }
+};
+template <>
+struct Writer<std::string_view> {
+  static constexpr bool known = true;
+  static Json write(std::string_view v) { return Json(std::string(v)); }
+};
+template <>
+struct Writer<const char*> {
+  static constexpr bool known = true;
+  static Json write(const char* v) { return v ? Json(v) : Json(); }
+};
+template <>
+struct Writer<char*> {
+  static constexpr bool known = true;
+  static Json write(const char* v) { return v ? Json(v) : Json(); }
+};
 template <class T>
-struct Value<std::vector<T>, std::enable_if_t<IsValue<T>::value>> {
-  static Json to(const std::vector<T>& v) {
+struct Writer<std::optional<T>, std::enable_if_t<writable_v<T>>> {
+  static constexpr bool known = true;
+  static Json write(const std::optional<T>& v) { return v ? write_json(*v) : Json(); }
+};
+template <class A, class B>
+struct Writer<std::pair<A, B>, std::enable_if_t<writable_v<A> && writable_v<B>>> {
+  static constexpr bool known = true;
+  static Json write(const std::pair<A, B>& v) { return Json::array().push(write_json(v.first)).push(write_json(v.second)); }
+};
+template <class... A>
+struct Writer<std::tuple<A...>, std::enable_if_t<(writable_v<A> && ...)>> {
+  static constexpr bool known = true;
+  static Json write(const std::tuple<A...>& v) {
     Json j = Json::array();
-    for (const T& x : v) j.push(Value<T>::to(x));
+    std::apply([&](const A&... a) { (j.push(write_json(a)), ...); }, v);
     return j;
   }
-  static bool from(const Json& j, std::vector<T>& out) {
-    if (j.kind != Json::Array) return false;
-    out.clear();
-    for (const Json& e : j.a) {
-      T x{};
-      if (!Value<T>::from(e, x)) return false;
-      out.push_back(x);
-    }
-    return true;
+};
+template <class C>
+Json write_sequence(const C& c) {
+  Json j = Json::array();
+  for (const auto& e : c) j.push(write_json(e));
+  return j;
+}
+template <class T, class A>
+struct Writer<std::vector<T, A>, std::enable_if_t<writable_v<T>>> {
+  static constexpr bool known = true;
+  static Json write(const std::vector<T, A>& v) { return write_sequence(v); }
+};
+template <class T, std::size_t N>
+struct Writer<std::array<T, N>, std::enable_if_t<writable_v<T>>> {
+  static constexpr bool known = true;
+  static Json write(const std::array<T, N>& v) { return write_sequence(v); }
+};
+template <class T, class C, class A>
+struct Writer<std::set<T, C, A>, std::enable_if_t<writable_v<T>>> {
+  static constexpr bool known = true;
+  static Json write(const std::set<T, C, A>& v) { return write_sequence(v); }
+};
+template <class T, class H, class E, class A>
+struct Writer<std::unordered_set<T, H, E, A>, std::enable_if_t<writable_v<T>>> {
+  static constexpr bool known = true;
+  static Json write(const std::unordered_set<T, H, E, A>& v) { return write_sequence(v); }
+};
+/** A map: an object when its keys are strings, otherwise key-value pairs. */
+template <class M>
+Json write_map(const M& m) {
+  using K = typename M::key_type;
+  if constexpr (std::is_same_v<K, std::string> || std::is_same_v<K, std::string_view>) {
+    Json j = Json::object();
+    for (const auto& kv : m) j.set(std::string(kv.first), write_json(kv.second));
+    return j;
+  } else {
+    Json j = Json::array();
+    for (const auto& kv : m) j.push(Json::array().push(write_json(kv.first)).push(write_json(kv.second)));
+    return j;
   }
+}
+template <class K, class V, class C, class A>
+struct Writer<std::map<K, V, C, A>, std::enable_if_t<writable_v<K> && writable_v<V>>> {
+  static constexpr bool known = true;
+  static Json write(const std::map<K, V, C, A>& v) { return write_map(v); }
+};
+template <class K, class V, class H, class E, class A>
+struct Writer<std::unordered_map<K, V, H, E, A>, std::enable_if_t<writable_v<K> && writable_v<V>>> {
+  static constexpr bool known = true;
+  static Json write(const std::unordered_map<K, V, H, E, A>& v) { return write_map(v); }
 };
 
-template <>
-struct Value<int> {
-  static Json to(int v) { return Json(v); }
-  static bool from(const Json& j, int& out) {
-    if (j.kind != Json::Int) return false;
-    out = static_cast<int>(j.i);
-    return true;
-  }
-};
-
-template <>
-struct Value<long long> {
-  static Json to(long long v) { return Json(v); }
-  static bool from(const Json& j, long long& out) {
-    if (j.kind != Json::Int) return false;
-    out = j.i;
-    return true;
-  }
-};
-
-template <>
-struct Value<bool> {
-  static Json to(bool v) { return Json::boolean(v); }
-  static bool from(const Json& j, bool& out) {
-    if (j.kind != Json::Bool) return false;
-    out = j.b;
-    return true;
-  }
-};
-
-template <>
-struct Value<std::string> {
-  static Json to(const std::string& v) { return Json(v); }
-  static bool from(const Json& j, std::string& out) {
-    if (j.kind != Json::String) return false;
-    out = j.s;
-    return true;
-  }
-};
-
+/** A value as JSON for a failure report: its JSON form, or {"type": its type's name}. */
 template <class T>
-Json to_json(const T& v) {
-  if constexpr (is_value_v<T>)
-    return Value<Plain<T>>::to(v);
-  else
-    return Json("<object>");  // objects are matched by name, not by value
+Json write_json(const T& v) {
+  if constexpr (writable_v<T>) {
+    return Writer<Plain<T>>::write(v);
+  } else {
+    (void)v;
+    return Json::object().set("type", type_name(typeid(Plain<T>)));
+  }
 }
 
 template <class... A>
 Json args_json(const A&... a) {
   Json j = Json::array();
-  (j.push(to_json(a)), ...);
+  (j.push(write_json(a)), ...);
   return j;
+}
+
+// ---- values bound to names (`set`, then `get`) ---------------------------------------
+
+template <class T, class = void>
+struct HasEqual : std::false_type {};
+template <class T>
+struct HasEqual<T, std::void_t<decltype(std::declval<const T&>() == std::declval<const T&>())>> : std::true_type {};
+
+/**
+ * Whether Replay can safely keep a copy of a T bound to a name: a value it
+ * can write as JSON, whose elements are values too, or a trivially copyable
+ * class or an enum.  (A container of non-copyable elements claims to be
+ * copyable, so the type traits alone can't say.)
+ */
+template <class T>
+constexpr bool keepable_v = writable_v<T> || std::is_enum_v<T> ||
+                            (std::is_class_v<T> && std::is_trivially_copyable_v<T>);
+
+/** A value bound to a name: a copy of it, its equality, and its JSON for reports. */
+struct TypedValue {
+  const std::type_info* type = nullptr;
+  std::shared_ptr<void> data;  ///< a copy, or null when Replay can't keep one
+  bool (*equal)(const void*, const void*) = nullptr;
+  Json json;
+};
+using Copier = std::shared_ptr<const TypedValue> (*)(const void*);
+
+template <class T>
+std::shared_ptr<const TypedValue> typed_copy(const void* p) {
+  auto tv = std::make_shared<TypedValue>();
+  const T& v = *static_cast<const T*>(p);
+  tv->type = &typeid(T);
+  tv->json = write_json(v);
+  if constexpr (keepable_v<T>) {
+    Internal internal;  // Replay's own copy: hooks pass it through
+    tv->data = std::shared_ptr<void>(new T(v), [](void* q) { delete static_cast<T*>(q); });
+    if constexpr (HasEqual<T>::value) {
+      tv->equal = [](const void* a, const void* b) {
+        return equals<T>(*static_cast<const T*>(a), *static_cast<const T*>(b));
+      };
+    }
+  }
+  return tv;
+}
+
+// ---- the values and exceptions the recording writes: generated code -----------------
+
+using AnyFn = void (*)();
+
+/** One value the recording writes, at `path`: made by `make`, checked by `equal` (each null when unused). */
+struct ValueEntry {
+  std::string path;
+  const std::type_info* type = nullptr;  ///< Plain<T>
+  AnyFn make = nullptr;                  ///< Plain<T> (*)()
+  bool (*equal)(const void* actual) = nullptr;
+};
+
+template <class T>
+ValueEntry value(const char* path, Plain<T> (*make)(), bool (*equal)(const void*)) {
+  return {path, &typeid(Plain<T>), reinterpret_cast<AnyFn>(make), equal};
+}
+
+/** Makes a value from its entry, which must hold one of exactly that type. */
+template <class T>
+Plain<T> make_value(const ValueEntry& e) {
+  if (!e.make || *e.type != typeid(Plain<T>))
+    fail_error("invalid_recording", e.path + ": there's no " + type_name(typeid(Plain<T>)) + " to make here");
+  Internal internal;  // Replay's own construction: a hooked constructor passes it through
+  return reinterpret_cast<Plain<T> (*)()>(e.make)();
+}
+
+template <class E, class = void>
+struct HasWhat : std::false_type {};
+template <class E>
+struct HasWhat<E, std::void_t<decltype(std::declval<const E&>().what())>> : std::true_type {};
+
+template <class E>
+std::string what_of(const E& e) {
+  if constexpr (HasWhat<E>::value)
+    return e.what();
+  else
+    return (void)e, std::string();
+}
+
+/** An exception the recording names, at `path`: thrown by `raise`, recognised by `match`. */
+struct ExceptionEntry {
+  std::string path;
+  std::string name;  ///< the type as the recording writes it
+  const std::type_info* type = nullptr;
+  void (*raise)() = nullptr;  ///< null where it's never played back
+  /** 1: that type exactly; 2: a subclass of it; 0: anything else. Sets *what from what(), if it has one. */
+  int (*match)(std::exception_ptr, std::string* what) = nullptr;
+};
+
+template <class E>
+int match_exception(std::exception_ptr p, std::string* what) {
+  try {
+    std::rethrow_exception(p);
+  } catch (const E& e) {
+    if (what) *what = what_of(e);
+    return typeid(e) == typeid(E) ? 1 : 2;
+  } catch (...) {
+    return 0;
+  }
+}
+
+template <class E>
+ExceptionEntry exception(const char* path, const char* name, void (*raise)()) {
+  return {path, name, &typeid(E), raise, &match_exception<E>};
 }
 
 // ---- choosing an overload by its parameter types --------------------------------
@@ -174,6 +408,12 @@ struct Traits<R (C::*)(A...) const> {
   using Params = std::tuple<A...>;
 };
 
+/** Parameter I's type and the return type of the member function P: a value's type, in generated code. */
+template <auto P, std::size_t I>
+using ArgT = std::tuple_element_t<I, typename Traits<decltype(P)>::Params>;
+template <auto P>
+using RetT = typename Traits<decltype(P)>::Ret;
+
 // ---- code addresses of member functions -----------------------------------------
 
 /** The code address in a pointer to a non-virtual member function (its first word). */
@@ -185,16 +425,7 @@ void* code_address(M m) {
   return p;
 }
 
-// ---- arguments the harness passes ---------------------------------------------------
-
-/** A recorded argument: a value, or an object bound to a name. */
-struct Arg {
-  Json value;
-  void* object = nullptr;
-  bool out_only = false;  ///< an out parameter with no `value`: it starts default-constructed
-  bool move = false;      ///< a by-value object parameter moved, not copied, from `object`
-};
-using Args = std::vector<Arg>;
+// ---- objects, pointers and arguments --------------------------------------------------
 
 /** A raw or smart pointer: a set on its result names the object it points to. */
 template <class T>
@@ -217,91 +448,148 @@ struct PointerLike<std::shared_ptr<T>> : std::true_type {
 template <class T>
 constexpr bool is_pointer_like_v = PointerLike<Plain<T>>::value;
 
-/** Whether a parameter of type P is an out or in/out value parameter: a non-const lvalue reference to a value. */
-template <class P>
-constexpr bool is_out_v = std::is_lvalue_reference_v<P> && !std::is_const_v<std::remove_reference_t<P>> &&
-                          is_value_v<P>;
+/** The type of the object a function returns: what a pointer points to, or the plain type. */
+template <class R, class = void>
+struct ObjectOf {
+  using type = Plain<R>;
+};
+template <class R>
+struct ObjectOf<R, std::enable_if_t<is_pointer_like_v<R> && !writable_v<R>>> {
+  using type = typename PointerLike<Plain<R>>::Pointee;
+};
+template <class R>
+using ObjectT = typename ObjectOf<R>::type;
 
-/** Whether a parameter of type P is an object passed by value, which an argument copies or moves into. */
-template <class P>
-constexpr bool by_value_object_v =
-    !std::is_reference_v<P> && !is_value_v<P> && std::is_class_v<Plain<P>> && !is_pointer_like_v<P>;
+/** The object an argument refers to: a reference's or pointer's, or a by-value parameter itself. */
+template <class A, class V>
+const void* address_of(V& v) {
+  if constexpr (std::is_pointer_v<Plain<A>>)
+    return v;
+  else
+    return &v;
+}
 
-/** A by-value object parameter, copied or moved from an object Replay holds: converts to the parameter. */
-template <class P>
-struct Source {
-  Plain<P>* from = nullptr;
-  bool move = false;
-  operator Plain<P>() const { return move ? Plain<P>(std::move(*from)) : Plain<P>(*from); }
+/** What a call sees of one argument: the object it is, and the value, for comparisons. */
+struct View {
+  const void* identity = nullptr;  ///< an object: what a reference or pointer refers to, or the parameter
+  const void* addr = nullptr;      ///< the value itself
+  const std::type_info* type = nullptr;
+  Copier copy = nullptr;
 };
 
-template <class P>
-using HeldOf = std::conditional_t<
-    is_value_v<P>, Plain<P>,
-    std::conditional_t<std::is_pointer_v<Plain<P>>, Plain<P>,
-                       std::conditional_t<by_value_object_v<P>, Source<P>, Plain<P>*>>>;
+template <class A, class V>
+View view_of(V& v) {
+  return {address_of<A>(v), &v, &typeid(Plain<A>), &typed_copy<Plain<A>>};
+}
+
+/** A recorded argument Replay passes: a value it makes, a bound value or object, or a copy or move. */
+struct Arg {
+  const ValueEntry* value = nullptr;        ///< a value the recording writes
+  std::shared_ptr<const TypedValue> typed;  ///< a value bound to a name
+  void* object = nullptr;                   ///< an object bound to a name (for a pointer, what it points to)
+  bool out_only = false;                    ///< an out parameter with no value: it starts default-constructed
+  bool source = false;                      ///< a by-value object copied or moved from `object`
+  bool move = false;
+};
+using Args = std::vector<Arg>;
 
 /**
- * A parameter of type P, filled from an Arg: a value is converted; a pointer
- * is the object's address (null for a null argument); a by-value object is
- * copied or moved into the parameter, which it initialises directly; an
- * object reference refers to the object.
+ * A parameter of type P, filled from an Arg: a value is made in place, as
+ * the program would make it; an object is referred to; a by-value object is
+ * copied or moved from the one Replay holds, straight into the parameter.
  */
 template <class P>
-struct Param {
-  using Held = HeldOf<P>;
-  static bool get(const Arg& a, Held& out) {
-    if constexpr (is_value_v<P>) {
-      if (a.out_only) return true;
-      return Value<Plain<P>>::from(a.value, out);
-    } else if constexpr (std::is_pointer_v<Plain<P>>) {
-      out = static_cast<Plain<P>>(a.object);
+struct Held {
+  using T = Plain<P>;
+  alignas(T) unsigned char storage[sizeof(T)];
+  T* made = nullptr;
+  void* object = nullptr;
+  bool source = false;
+  bool move = false;
+
+  Held() = default;
+  Held(const Held&) = delete;
+  Held& operator=(const Held&) = delete;
+  ~Held() {
+    if (made) made->~T();
+  }
+
+  bool fill(const Arg& a, std::string& err) {
+    if (a.value || a.typed || a.out_only) {
+      if constexpr (std::is_abstract_v<T>) {
+        err = "a value of an abstract type can't be made";
+        return false;
+      } else if (a.value) {
+        made = ::new (static_cast<void*>(storage)) T(make_value<T>(*a.value));
+      } else if (a.typed) {
+        if constexpr (keepable_v<T>) {
+          if (*a.typed->type != typeid(T) || !a.typed->data) {
+            err = "the value bound to the name isn't a " + type_name(typeid(T));
+            return false;
+          }
+          Internal internal;
+          made = ::new (static_cast<void*>(storage)) T(*static_cast<const T*>(a.typed->data.get()));
+        } else {
+          err = "a value of type " + type_name(typeid(T)) + " can't be passed by name";
+          return false;
+        }
+      } else {
+        if constexpr (std::is_default_constructible_v<T>) {
+          made = ::new (static_cast<void*>(storage)) T();
+        } else {
+          err = "an out parameter of type " + type_name(typeid(T)) + " needs a value to start from";
+          return false;
+        }
+      }
       return true;
-    } else if constexpr (by_value_object_v<P>) {
-      out.from = static_cast<Plain<P>*>(a.object);
-      out.move = a.move;
-      return out.from != nullptr;
+    }
+    object = a.object;
+    source = a.source;
+    move = a.move;
+    if (!object && !std::is_pointer_v<T>) {
+      err = "an argument of type " + type_name(typeid(T)) + " needs a value or a bound object";
+      return false;
+    }
+    return true;
+  }
+
+  P pass() {
+    if constexpr (std::is_lvalue_reference_v<P>) {
+      if (made) return *made;
+      return *static_cast<T*>(object);
+    } else if constexpr (std::is_rvalue_reference_v<P>) {
+      if (made) return std::move(*made);
+      return std::move(*static_cast<T*>(object));
+    } else if constexpr (std::is_pointer_v<T>) {
+      if (made) return *made;
+      return static_cast<T>(object);
     } else {
-      out = static_cast<Plain<P>*>(a.object);
-      return out != nullptr;
+      if (made) return std::move(*made);
+      T& from = *static_cast<T*>(object);
+      if constexpr (std::is_copy_constructible_v<T>) {
+        if (source && move) return T(std::move(from));
+        return T(from);
+      } else {
+        return T(std::move(from));
+      }
     }
   }
-  static decltype(auto) pass(Held& h) {
-    if constexpr (is_value_v<P> || by_value_object_v<P>)
-      return (h);
-    else if constexpr (std::is_pointer_v<Plain<P>>)
-      return h;
-    else
-      return (*h);
-  }
 };
-
-template <class... P, std::size_t... I>
-bool fill(std::tuple<typename Param<P>::Held...>& held, const Args& args, std::string& err,
-          std::index_sequence<I...>) {
-  if (args.size() != sizeof...(P)) {
-    err = "expects " + std::to_string(sizeof...(P)) + " arguments, the recording gives " +
-          std::to_string(args.size());
-    return false;
-  }
-  if (!(Param<P>::get(args[I], std::get<I>(held)) && ... && true)) {
-    err = "an argument doesn't fit its parameter's type";
-    return false;
-  }
-  return true;
-}
 
 // ---- what a call returned ---------------------------------------------------------
 
 /** What a call returned: a value, or an object (REPLAY.md "Returned objects"). */
 struct Ret {
-  Json value;                          ///< a value
+  Json value;                          ///< its JSON, for reports; null for an object
+  const void* addr = nullptr;          ///< the value itself, for comparisons
+  const std::type_info* vtype = nullptr;
+  Copier copy = nullptr;
   const void* object = nullptr;        ///< an object: where it is
   bool reference = false;              ///< returned by reference: `object` is the object referred to
   bool trivial = false;                ///< trivially copyable: copied or moved with no call to hook
   const std::type_info* type = nullptr;
   const void* slot = nullptr;          ///< by value through a hidden pointer: the caller's object
-  std::vector<Json> outs;              ///< top-level call: each out parameter's value afterwards, else null
+  std::vector<View> outs;              ///< top-level call: each out parameter afterwards (empty View for others)
 };
 
 /**
@@ -310,7 +598,7 @@ struct Ret {
  * Itanium (x86-64 System V and arm64): a type that isn't trivial for the
  * purposes of calls, or larger than 16 bytes. (An arm64 aggregate of up to
  * four floating-point members comes back in registers even when larger; this
- * proof doesn't use one.)
+ * proof doesn't use one yet.)
  */
 template <class T>
 constexpr bool returned_in_memory() {
@@ -328,24 +616,39 @@ constexpr bool returned_in_memory() {
 template <auto P>
 using RetOf = Plain<typename Traits<decltype(P)>::Ret>;
 
+/** A value Replay can write as JSON is a value; any other class, or a pointer, is an object. */
 template <class R>
 Ret ret_of(const Plain<R>& r) {
   Ret ret;
-  if constexpr (is_value_v<R>) {
-    ret.value = to_json(r);
+  ret.addr = &r;
+  ret.vtype = &typeid(Plain<R>);
+  ret.copy = &typed_copy<Plain<R>>;
+  if constexpr (writable_v<R>) {
+    ret.value = write_json(r);
   } else if constexpr (is_pointer_like_v<R>) {
     // The object pointed to, which stays put however the pointer is moved;
     // a null pointer is the value null.
     ret.object = PointerLike<Plain<R>>::get(r);
     ret.reference = true;
     ret.type = &typeid(typename PointerLike<Plain<R>>::Pointee);
-  } else {
+  } else if constexpr (std::is_class_v<Plain<R>>) {
     ret.object = &r;
     ret.reference = std::is_reference_v<R>;
     ret.trivial = std::is_trivially_copyable_v<Plain<R>>;
     ret.type = &typeid(Plain<R>);
+  } else {
+    ret.value = write_json(r);
   }
   return ret;
+}
+
+/** A top-level call's out parameter afterwards: a View of its value, or an empty View. */
+template <class P>
+View out_view(Held<P>& h) {
+  if constexpr (std::is_lvalue_reference_v<P> && !std::is_const_v<std::remove_reference_t<P>>) {
+    if (h.made) return {nullptr, h.made, &typeid(Plain<P>), &typed_copy<Plain<P>>};
+  }
+  return View{};
 }
 
 // ---- the engine (engine.cpp) ----------------------------------------------------
@@ -360,49 +663,39 @@ void pop_env();
 void save_gum(Env* env);     // frida-gum's invocation state; no-ops without interception
 void restore_gum(Env* env);
 
-/** While one exists, Replay itself is calling the code: hooks pass calls straight through. */
-class Internal {
- public:
-  Internal();
-  ~Internal();
-  Internal(const Internal&) = delete;
-  Internal& operator=(const Internal&) = delete;
-
- private:
-  bool previous_;
-};
-
 /** How an intercepted call is handled. */
 struct CallState {
   bool pass = true;  ///< not matched: an API's inside, init, teardown or Replay's own call
   int index = -1;    ///< its entry among the running record's calls
 };
-/**
- * A hooked call, before it runs. `addrs` holds each argument's object, for
- * the recording's objects and copies and moves (null for a constructor): what
- * a reference or pointer refers to, or a by-value parameter itself.
- */
-CallState begin_call(const char* id, const void* self, const Json& args, bool ctor, const void* const* addrs);
+/** A hooked call, before it runs: its arguments as JSON (for reports) and as Views (null for none). */
+CallState begin_call(const char* id, const void* self, const Json& args, bool ctor, const View* views);
 void end_real(const CallState& call, const Ret& result, const void* self);
 /** A real call threw: returns if it's the exception the recording expects, else fails. */
-void end_real_exception(const CallState& call, const char* id, const std::type_info& type, const char* what);
+void end_real_exception(const CallState& call, const char* id, std::exception_ptr e);
 /** A played-back call: throws its recorded exception, or returns its result form (null if none). */
 const Json& end_played_back(const CallState& call);
-/** A played-back call's value. */
-Json played_value(const CallState& call, const Json& form);
+/** A played-back call's value, if the recording writes one. */
+const ValueEntry* played_value(const CallState& call);
+/** Whether a played-back value is bound to a name, or is the result written as a call. */
+bool played_binds(const CallState& call);
+void played_bind(const CallState& call, const void* value, Copier copy);
+/** How a played-back object is built: the `type` with `pargs` or `value`, or null for its default constructor. */
+const ValueEntry* object_entry(const CallState& call);
 /**
- * A played-back call's object, built by `build`: binds it, or waits for its
- * copy or move. `slot` is the caller's object when it came by value through a
- * hidden pointer.
+ * A played-back call's object: binds it, or waits for its copy or move.
+ * `slot` is the caller's object when it came by value through a hidden
+ * pointer.
  */
 void played_object(const CallState& call, const Json& form, const void* object, bool reference, bool trivial,
                    const void* slot);
 /** The recorded form of a matched call's out or in/out parameter `index`, or nullptr if it isn't one. */
 const Json* out_form(const CallState& call, std::size_t index);
 /** After a real call: checks out parameter `index` against `expected`, and binds its name. */
-void out_real(const CallState& call, std::size_t index, const Json& actual);
-/** After a played-back call: the value to write into out parameter `index` (its `expected`); binds its name. */
-Json out_played(const CallState& call, std::size_t index);
+void out_real(const CallState& call, std::size_t index, const View& actual);
+/** After a played-back call: the value to write into out parameter `index` (its `expected`), or null. */
+const ValueEntry* out_played(const CallState& call, std::size_t index);
+void out_bind(const CallState& call, std::size_t index, const void* value, Copier copy);
 #ifdef REPLAY_INTERCEPT
 /** intercept.cpp: the hidden pointer to the caller's object, as the running hooked call arrived with it. */
 const void* return_slot();
@@ -422,20 +715,9 @@ bool passing();
 void assigned(bool move, const void* target, const void* source);
 /** A copy or move construction of a type an argument copies or moves: the next matched call checks it. */
 void constructed(bool move, const void* target, const void* source);
-/** Constructs a played-back object of `type` into `storage`, from the form's `value` or by `fallback`. */
-void build(void* storage, const std::type_info& type, const Json& form, const char* id,
-           void (*fallback)(void* storage, const char* id));
-[[noreturn]] void unexpected_exception(const CallState& call, const char* id, const std::string& what);
-[[noreturn]] void fail_error(const std::string& reason, const std::string& message);
-
-template <class R>
-R answer(const Json& j, const char* id) {
-  Plain<R> out{};
-  if (!Value<Plain<R>>::from(j, out))
-    fail_error("invalid_recording", std::string(id) + ": the recorded result " + j.dump() +
-                                        " doesn't fit the function's return type");
-  return out;
-}
+[[noreturn]] void unexpected_exception(const CallState& call, const char* id, std::exception_ptr e);
+/** What an exception is, for a report: its type and message, as far as Replay can tell. */
+std::string describe(std::exception_ptr e);
 
 // ---- objects the harness constructs (REPLAY.md "Objects the harness constructs")
 
@@ -446,9 +728,9 @@ struct SlotBase {
 template <class T>
 class Slot : public SlotBase {
  public:
-  template <class... Args>
-  T& construct(Args&&... args) {  // the only way to construct T
-    object_ = ::new (static_cast<void*>(storage_)) T(std::forward<Args>(args)...);
+  template <class... A>
+  T& construct(A&&... args) {  // the only way to construct T
+    object_ = ::new (static_cast<void*>(storage_)) T(std::forward<A>(args)...);
     return *object_;
   }
   /** Constructs T straight from what `f` returns, so it's never copied or moved. */
@@ -472,23 +754,39 @@ class Slot : public SlotBase {
   T* object_ = nullptr;  // set once the constructor has returned
 };
 
+/** A top-level call's parameters, kept until the end of the run so that its out parameters can be read. */
+template <class... H>
+struct Box : SlotBase {
+  std::tuple<H...> held;
+};
+
 /** Keep a top-level object until the end of the run. */
 void keep(std::unique_ptr<SlotBase> slot);
 
-/** A played-back object without `value`: its default constructor, if it has one. */
-template <class T>
-void default_construct(void* storage, const char* id) {
-  if constexpr (std::is_default_constructible_v<T>)
-    ::new (storage) T();
-  else
-    fail_error("invalid_recording", std::string(id) + ": a played-back " + typeid(T).name() +
-                                        " needs a \"value\", since it has no default constructor");
+/** Builds a played-back object of type U in `storage`: from its entry, or with its default constructor. */
+template <class U>
+void build(void* storage, const ValueEntry* e, const char* id) {
+  if constexpr (std::is_abstract_v<U>) {
+    (void)storage;
+    (void)e;
+    fail_error("invalid_recording", std::string(id) + ": a played-back " + type_name(typeid(U)) +
+                                        " is abstract; its `type` must name a class that can be built");
+  } else if (e) {
+    ::new (storage) U(make_value<U>(*e));
+  } else if constexpr (std::is_default_constructible_v<U>) {
+    Internal internal;
+    ::new (storage) U();
+  } else {
+    fail_error("invalid_recording", std::string(id) + ": a played-back " + type_name(typeid(U)) +
+                                        " needs \"pargs\" or \"value\", since it has no default constructor");
+  }
 }
 
 /** The object a played-back call returns (REPLAY.md "Returned objects"). */
 template <class R>
 R played_back_object(const CallState& call, const Json& form, const char* id, const void* slot) {
   using T = Plain<R>;
+  const ValueEntry* e = object_entry(call);
   if constexpr (is_pointer_like_v<R>) {
     // REPLAY.md's ownership table: a raw pointer borrows an object Replay
     // owns; a smart pointer owns one Replay built for it. `null` is a null
@@ -497,28 +795,28 @@ R played_back_object(const CallState& call, const Json& form, const char* id, co
     if (form.kind == Json::Null) return T();
     if constexpr (std::is_pointer_v<T>) {
       auto kept = std::make_unique<Slot<U>>();
-      build(kept->storage(), typeid(U), form, id, &default_construct<U>);
+      build<U>(kept->storage(), e, id);
       U& obj = kept->adopt();
       keep(std::move(kept));
       played_object(call, form, &obj, true, false, nullptr);
       return &obj;
     } else {
       void* storage = ::operator new(sizeof(U));  // as `new U`, so the smart pointer's delete matches
-      build(storage, typeid(U), form, id, &default_construct<U>);
+      build<U>(storage, e, id);
       U* obj = std::launder(static_cast<U*>(storage));
       played_object(call, form, obj, true, false, nullptr);
       return T(obj);
     }
   } else if constexpr (std::is_reference_v<R>) {
     auto kept = std::make_unique<Slot<T>>();  // Replay owns it; the code under test borrows it
-    build(kept->storage(), typeid(T), form, id, &default_construct<T>);
+    build<T>(kept->storage(), e, id);
     T& obj = kept->adopt();
     keep(std::move(kept));
     played_object(call, form, &obj, true, std::is_trivially_copyable_v<T>, nullptr);
     return obj;
   } else {
     Slot<T> made;  // moved into the caller's return value, then destroyed
-    build(made.storage(), typeid(T), form, id, &default_construct<T>);
+    build<T>(made.storage(), e, id);
     T& obj = made.adopt();
     played_object(call, form, &obj, false, std::is_trivially_copyable_v<T>, slot);
     return std::move(obj);
@@ -556,60 +854,46 @@ struct MemberEntry {
   std::function<const void*(const void*)> address;  ///< member address from the owner's
 };
 
-/** A constructor a played-back object is built with (`value`). */
-struct Builder {
-  std::string id;
-  const std::type_info* type = nullptr;
-  std::function<bool(void* storage, const Args&, std::string& err)> build;
-};
-
-/** An exception the recording names, by its type or by a constructor call. */
-struct ExceptionEntry {
-  std::string name;  ///< the type's name, or the constructor's identifier
-  const std::type_info* type = nullptr;
-  std::function<void(const Args&, std::string& err)> raise;  ///< throws one; sets err if it can't
-};
-
 struct SymbolMap {
   std::vector<Entry> entries;
   std::vector<MemberEntry> members;
-  std::vector<Builder> builders;
+  std::vector<ValueEntry> values;
   std::vector<ExceptionEntry> exceptions;
 };
 
-/** The map, with each type's assignment hooks spliced into its entries. */
+/** The map, with each type's assignment and copy-constructor hooks spliced into its entries. */
 inline SymbolMap make_map(std::vector<Entry> entries, std::vector<MemberEntry> members,
-                          std::vector<Builder> builders, std::vector<ExceptionEntry> exceptions,
+                          std::vector<ValueEntry> values, std::vector<ExceptionEntry> exceptions,
                           std::initializer_list<std::vector<Entry>> assignments = {}) {
   for (const auto& group : assignments) entries.insert(entries.end(), group.begin(), group.end());
-  return {std::move(entries), std::move(members), std::move(builders), std::move(exceptions)};
+  return {std::move(entries), std::move(members), std::move(values), std::move(exceptions)};
 }
 
-/** A top-level call's out parameter as JSON afterwards; null for any other parameter. */
-template <class P, class H>
-Json out_json(const H& held) {
-  if constexpr (is_out_v<P>)
-    return to_json(held);
-  else
-    return Json();
+template <class P, std::size_t... I>
+bool fill_all(std::tuple<Held<std::tuple_element_t<I, P>>...>& held, const Args& args, std::string& err,
+              std::index_sequence<I...>) {
+  if (args.size() != sizeof...(I)) {
+    err = "expects " + std::to_string(sizeof...(I)) + " arguments, the recording gives " + std::to_string(args.size());
+    return false;
+  }
+  return (std::get<I>(held).fill(args[I], err) && ... && true);
 }
 
 template <auto P, std::size_t... I>
 Ret call_with(void* self, const Args& args, std::string& err, std::index_sequence<I...> seq) {
-  using T = Traits<decltype(P)>;
-  using C = typename T::Class;
-  using R = typename T::Ret;
-  using Params = typename T::Params;
-  std::tuple<typename Param<std::tuple_element_t<I, Params>>::Held...> held;
-  if (!fill<std::tuple_element_t<I, Params>...>(held, args, err, seq)) return Ret{};
+  using Tr = Traits<decltype(P)>;
+  using C = typename Tr::Class;
+  using R = typename Tr::Ret;
+  using Params = typename Tr::Params;
+  auto box = std::make_unique<Box<Held<std::tuple_element_t<I, Params>>...>>();
+  auto& held = box->held;
+  if (!fill_all<Params>(held, args, err, seq)) return Ret{};
   C* obj = static_cast<C*>(self);
-  auto invoke = [&]() -> R {
-    return (obj->*P)(Param<std::tuple_element_t<I, Params>>::pass(std::get<I>(held))...);
-  };
+  auto invoke = [&]() -> R { return (obj->*P)(std::get<I>(held).pass()...); };
   Ret ret;
   if constexpr (std::is_void_v<R>) {
     invoke();
-  } else if constexpr (is_value_v<R> || std::is_reference_v<R>) {
+  } else if constexpr (std::is_reference_v<R>) {
     R r = invoke();
     ret = ret_of<R>(r);
   } else {
@@ -618,7 +902,8 @@ Ret call_with(void* self, const Args& args, std::string& err, std::index_sequenc
     keep(std::move(slot));
     ret = ret_of<R>(made);
   }
-  ret.outs = {out_json<std::tuple_element_t<I, Params>>(std::get<I>(held))...};
+  ret.outs = {out_view<std::tuple_element_t<I, Params>>(std::get<I>(held))...};
+  keep(std::move(box));
   return ret;
 }
 
@@ -638,11 +923,14 @@ Entry method(const char* id, const char* cls) {
 
 template <class C, class... A, std::size_t... I>
 void* construct_with(const Args& args, std::string& err, std::index_sequence<I...> seq) {
-  std::tuple<typename Param<A>::Held...> held;
-  if (!fill<A...>(held, args, err, seq)) return nullptr;
+  using Params = std::tuple<A...>;
+  auto box = std::make_unique<Box<Held<A>...>>();
+  auto& held = box->held;
+  if (!fill_all<Params>(held, args, err, seq)) return nullptr;
   auto slot = std::make_unique<Slot<C>>();
-  C& obj = slot->construct(Param<A>::pass(std::get<I>(held))...);
+  C& obj = slot->construct(std::get<I>(held).pass()...);
   keep(std::move(slot));
+  keep(std::move(box));
   return &obj;
 }
 
@@ -658,48 +946,6 @@ Entry constructor(const char* id, const char* cls) {
     return construct_with<C, A...>(args, err, std::index_sequence_for<A...>{});
   };
   return e;
-}
-
-template <class C, class... A, std::size_t... I>
-bool build_with(void* storage, const Args& args, std::string& err, std::index_sequence<I...> seq) {
-  std::tuple<typename Param<A>::Held...> held;
-  if (!fill<A...>(held, args, err, seq)) return false;
-  ::new (storage) C(Param<A>::pass(std::get<I>(held))...);
-  return true;
-}
-
-/** A constructor named in a result's `value`. */
-template <class C, class... A>
-Builder builder(const char* id) {
-  return {id, &typeid(C), [](void* storage, const Args& args, std::string& err) {
-            return build_with<C, A...>(storage, args, err, std::index_sequence_for<A...>{});
-          }};
-}
-
-/** An exception named by its type; played back with its default constructor. */
-template <class C>
-ExceptionEntry exception_type(const char* name) {
-  return {name, &typeid(C), [](const Args&, std::string& err) {
-            if constexpr (std::is_default_constructible_v<C>)
-              throw C();
-            else
-              err = "has no default constructor, so a played-back one is written as a constructor call";
-          }};
-}
-
-template <class C, class... A, std::size_t... I>
-void throw_with(const Args& args, std::string& err, std::index_sequence<I...> seq) {
-  std::tuple<typename Param<A>::Held...> held;
-  if (!fill<A...>(held, args, err, seq)) return;
-  throw C(Param<A>::pass(std::get<I>(held))...);
-}
-
-/** An exception named by a constructor call; played back with that constructor. */
-template <class C, class... A>
-ExceptionEntry exception_ctor(const char* id) {
-  return {id, &typeid(C), [](const Args& args, std::string& err) {
-            throw_with<C, A...>(args, err, std::index_sequence_for<A...>{});
-          }};
 }
 
 // ---- dotted names: private members through explicit instantiation ----------------
@@ -745,13 +991,23 @@ MemberEntry member(const char* cls, const char* name) {
 /** After a matched call, out parameter `index`: checked when the call was real, written when played back. */
 template <class P, class V>
 void after_param(const CallState& call, std::size_t index, bool real, V& v) {
-  if constexpr (is_out_v<P>) {
+  if constexpr (std::is_lvalue_reference_v<P> && !std::is_const_v<std::remove_reference_t<P>>) {
+    using T = Plain<P>;
     if (!out_form(call, index)) return;
     if (real) {
-      out_real(call, index, to_json(v));
-    } else if (!Value<Plain<P>>::from(out_played(call, index), v)) {
-      fail_error("invalid_recording", "an out parameter's expected value doesn't fit its type");
+      out_real(call, index, view_of<P>(v));
+      return;
     }
+    const ValueEntry* e = out_played(call, index);
+    if (!e) return;
+    if constexpr (std::is_copy_assignable_v<T> || std::is_move_assignable_v<T>) {
+      v = make_value<T>(*e);
+      out_bind(call, index, &v, &typed_copy<T>);
+    } else {
+      fail_error("invalid_recording", "an out parameter of type " + type_name(typeid(T)) + " can't be assigned to");
+    }
+  } else {
+    (void)call, (void)index, (void)real, (void)v;
   }
 }
 
@@ -762,6 +1018,29 @@ void after_params(const CallState& call, bool real, V&... v) {
   (void)index;
 }
 
+/** A played-back call's result, when the recording writes it as a value. */
+template <class R>
+R played_value_of(const CallState& call, const ValueEntry& e) {
+  using T = Plain<R>;
+  if constexpr (std::is_abstract_v<T>) {
+    (void)call;
+    fail_error("invalid_recording", e.path + ": a value of an abstract type can't be made");
+  } else {
+    if (played_binds(call)) {
+      T bound = make_value<T>(e);  // a second, equal value for the name; the first goes to the caller
+      played_bind(call, &bound, &typed_copy<T>);
+    }
+    if constexpr (std::is_reference_v<R>) {
+      auto kept = std::make_unique<Slot<T>>();  // Replay owns the value; the caller gets a reference to it
+      T& made = kept->emplace([&] { return make_value<T>(e); });
+      keep(std::move(kept));
+      return made;
+    } else {
+      return make_value<T>(e);
+    }
+  }
+}
+
 /**
  * One matched call: run it for real, or play it back when it raises the
  * signal. `after` handles its out parameters. A class returned by value
@@ -770,13 +1049,13 @@ void after_params(const CallState& call, bool real, V&... v) {
  * read as the call arrived (REPLAY.md "C++ objects and constructors").
  */
 template <class R, class F, class G>
-R run_hooked(const char* id, const void* self, const Json& args, const void* const* addrs, F&& original,
-             G&& after) {
+R run_hooked(const char* id, const void* self, const Json& args, const View* views, F&& original, G&& after) {
   const void* slot = nullptr;
-  if constexpr (!std::is_void_v<R> && !std::is_reference_v<R> && !is_value_v<R> && !is_pointer_like_v<R>) {
+  if constexpr (!std::is_void_v<R> && !std::is_reference_v<R> && !writable_v<R> && !is_pointer_like_v<R> &&
+                std::is_class_v<Plain<R>>) {
     if constexpr (returned_in_memory<Plain<R>>()) slot = return_slot();
   }
-  CallState call = begin_call(id, self, args, false, addrs);
+  CallState call = begin_call(id, self, args, false, views);
   if (call.pass) return original();
   Env env;
   save_gum(&env);
@@ -798,27 +1077,28 @@ R run_hooked(const char* id, const void* self, const Json& args, const void* con
         end_real(call, ret, self);
         return r;
       }
-    } catch (const std::exception& e) {
+    } catch (...) {
+      std::exception_ptr e = std::current_exception();
       pop_env();
       restore_gum(&env);  // the exception skipped the leave bookkeeping of any hooks it passed
-      end_real_exception(call, id, typeid(e), e.what());
-      throw;  // the exception the recording expects: on to the code under test
-    } catch (...) {
-      pop_env();
-      restore_gum(&env);
-      unexpected_exception(call, id, "an exception that isn't a std::exception");
+      end_real_exception(call, id, e);
+      std::rethrow_exception(e);  // the exception the recording expects: on to the code under test
     }
   }
   pop_env();
   restore_gum(&env);
   const Json& form = end_played_back(call);
   after(call, false);
-  if constexpr (std::is_void_v<R>)
+  if constexpr (std::is_void_v<R>) {
+    (void)form;
     return;
-  else if constexpr (is_value_v<R>)
-    return answer<R>(played_value(call, form), id);
-  else
-    return played_back_object<R>(call, form, id, slot);
+  } else {
+    if (const ValueEntry* v = played_value(call)) return played_value_of<R>(call, *v);
+    if constexpr (std::is_class_v<Plain<R>> || is_pointer_like_v<R> || std::is_reference_v<R>)
+      return played_back_object<R>(call, form, id, slot);
+    else
+      return Plain<R>{};  // a value the recording doesn't write, such as null
+  }
 }
 
 /**
@@ -830,7 +1110,7 @@ R run_hooked(const char* id, const void* self, const Json& args, const void* con
  */
 template <class A>
 constexpr bool indirect_v() {
-  if constexpr (!by_value_object_v<A>) {
+  if constexpr (std::is_reference_v<A> || !std::is_class_v<Plain<A>> || writable_v<A> || is_pointer_like_v<A>) {
     return false;
   } else {
 #if defined(_MSC_VER)
@@ -844,22 +1124,14 @@ constexpr bool indirect_v() {
 
 /**
  * A hook's parameter for a parameter of type A. A class template, not an
- * alias: MSVC 19.52 rejects an alias template expanded over a pack in Hook's
- * const specialization (error C3528), which 19.44 accepts.
+ * alias: MSVC 19.52 expands an alias template that calls a constexpr function
+ * template with another template's pack, so Hook's specialization instantiated
+ * second failed (error C3528; Developer Community 11199394).
  */
 template <class A>
 struct HookParamOf {
   using type = std::conditional_t<indirect_v<A>(), Plain<A>&, A>;
 };
-
-/** The object an argument refers to: a reference's or pointer's, or a by-value parameter itself. */
-template <class A, class V>
-const void* address_of(V& v) {
-  if constexpr (std::is_pointer_v<Plain<A>>)
-    return v;
-  else
-    return &v;
-}
 
 template <class A, class V>
 void destroy_one(V& v) {
@@ -894,9 +1166,9 @@ struct Hook<P, R (C::*)(A...)> {
 #endif
 
   R replacement(typename HookParamOf<A>::type... a) {
-    const std::array<const void*, sizeof...(A) + 1> addrs{address_of<A>(a)..., nullptr};
+    const std::array<View, sizeof...(A) + 1> views{view_of<A>(a)..., View{}};
     return run_hooked<R>(
-        id, this, args_json(a...), addrs.data(),
+        id, this, args_json(a...), views.data(),
         [&]() -> R { return call_original(static_cast<typename HookParamOf<A>::type&&>(a)...); },
         [&](const CallState& call, bool real) {
           after_params<A...>(call, real, a...);
@@ -917,9 +1189,9 @@ struct Hook<P, R (C::*)(A...) const> {
 #endif
 
   R replacement(typename HookParamOf<A>::type... a) const {
-    const std::array<const void*, sizeof...(A) + 1> addrs{address_of<A>(a)..., nullptr};
+    const std::array<View, sizeof...(A) + 1> views{view_of<A>(a)..., View{}};
     return run_hooked<R>(
-        id, this, args_json(a...), addrs.data(),
+        id, this, args_json(a...), views.data(),
         [&]() -> R { return call_original(static_cast<typename HookParamOf<A>::type&&>(a)...); },
         [&](const CallState& call, bool real) {
           after_params<A...>(call, real, a...);
@@ -941,17 +1213,17 @@ Entry hooked_method(const char* id, const char* cls) {
   return e;
 }
 
-/**
- * One hook per constructor variant found (Itanium C1/C2 may both exist). A
- * `new T(...)` and a plain construction reach the same constructor; the hook
- * tells them apart, and a form the recording doesn't name runs unmatched.
- */
 /** The code of each variant of a constructor, as hooked: a call to any of them is a call to it. */
 template <class C, class... A>
 struct CtorTargets {
   static inline void* addrs[4] = {};
 };
 
+/**
+ * One hook per constructor variant found (Itanium C1/C2 may both exist). A
+ * `new T(...)` and a plain construction reach the same constructor; the hook
+ * tells them apart, and a form the recording doesn't name runs unmatched.
+ */
 template <class C, int K, class... A>
 struct CtorHook {
   static inline const char* id = nullptr;      ///< the plain form's identifier, if the recording names it
@@ -972,7 +1244,8 @@ struct CtorHook {
       call_original(static_cast<A&&>(a)...);
       return self;
     }
-    CallState call = begin_call(chosen, self, args_json(a...), true, nullptr);
+    const std::array<View, sizeof...(A) + 1> views{view_of<A>(a)..., View{}};
+    CallState call = begin_call(chosen, self, args_json(a...), true, views.data());
     call_original(static_cast<A&&>(a)...);  // constructors always run for real
     if (!call.pass) end_real(call, Ret{}, self);
     return self;  // some ABIs return `this` from a constructor

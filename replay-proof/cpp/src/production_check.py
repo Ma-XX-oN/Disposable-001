@@ -14,7 +14,7 @@ MARKERS = (b'frida-gum', b'gum_init_embedded', b'gum_interceptor', b'replay_hand
 
 
 def main():
-  build = subprocess.run([sys.executable, os.path.join(HERE, 'build.py'), 'production', 'stack.h'],
+  build = subprocess.run([sys.executable, os.path.join(HERE, 'build.py'), 'production'],
                          capture_output=True, text=True, check=False)
   if build.returncode != 0:
     print(f'production build failed:\n{build.stdout}{build.stderr}'[-3000:])

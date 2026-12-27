@@ -1,0 +1,3 @@
+{"surface": {"run": ["python", "-m", "replay", "--surface"]}, "implementation": {"run": ["python", "-m", "replay", "--implementation"]}, "imports": ["import kinds", "print(1)"]}
+{"fn": "kinds.Kinds.__init__", "ctor": {"set": "k"}}
+{"obj": {"get": "k"}, "fn": "kinds.Kinds.check", "pargs": [5], "result": 5}

@@ -2,26 +2,33 @@
 
 Usage: python replay_gen.py <recording.jsonl> <surface|implementation> <output.h>
 
-From the recording's identifiers (through its symbol-table), it emits one map
-entry per function the recording names:
+The header holds, in order:
 
-- a top-level method, or a function a `check` calls:
-  replay::method<replay::sig<P...>::of(&C::f)>, or csig for a const one, so
-  the parameter types choose the overload and the return type is deduced;
-- a top-level constructor: replay::constructor<C, P...>, since constructors
-  have no address;
-- in the implementation view, each function in `calls` or a result written as
-  a call becomes replay::hooked_method or replay::hooked_constructor instead;
-- a dotted name bound by a constructor in `calls`, such as s.a_, becomes a
-  pointer to that (possibly private) member, taken in an explicit
-  instantiation, which access checking doesn't apply to.
+- the recording's `imports`, each checked to be one #include line and nothing
+  else (REPLAY.md "JSONL recording format");
+- SETUP_CALL and TEARDOWN_CALL, from `init`;
+- pointers to the private members that dotted names reach, taken in explicit
+  instantiations, which access checking doesn't apply to;
+- the map: one entry per function the recording names (replay::method or
+  replay::constructor for top-level calls and checks; in the implementation
+  view, replay::hooked_method or replay::hooked_constructor for each function
+  in `calls` or a result written as a call);
+- one replay::value per value the recording writes, at its place: "r3" is the
+  fourth top-level record, "r3c1" its second matched call, "r3k0" the first
+  check on its result, and ".a2", ".o2", ".res" and ".val" a value passed in,
+  an out parameter's value, a result and a played-back object. Each holds a
+  function returning the value, compiled from the JSON as the program would
+  write it (REPLAY.md "C++ objects and constructors", Values): a string,
+  number, boolean or null as its literal, an array as a braced list, an
+  object as a braced list of key-value pairs, {"type": T, "value": v} as
+  T{...} and {"type": T, "pargs": [...]} as T(...); and, where the value is
+  checked, a function comparing it with operator==;
+- one replay::exception per exception, with code that throws it (where it can
+  be played back) and catches that type;
+- in the implementation view, replay::assignments and replay::copy_constructors
+  for results and arguments copied or moved into a name.
 
-It also emits a replay::builder per constructor a result's `value` names, a
-replay::exception_type or replay::exception_ctor per `exception`, and, in the
-implementation view, replay::assignments for each function whose result is
-copied or moved into a name, which hooks the returned type's copy and move
-assignment operators.
-
+Numbers keep the text the recording writes them in. `description` is ignored.
 Exits 2 with a message on stderr if the recording is invalid.
 """
 
@@ -31,10 +38,40 @@ import sys
 
 IDENT = re.compile(r'^(?P<cls>[A-Za-z_]\w*(?:::[A-Za-z_]\w*)*)::(?P<name>~?[A-Za-z_]\w*)'
                    r'\((?P<params>[^()]*)\)(?P<const>\s+const)?$')
+INCLUDE = re.compile(r'^#include\s*(?:"[^"\n]+"|<[^>\n]+>)$')
+FORM_KEYS = ('set', 'get', 'copy', 'move', 'fn', 'obj')
+FLOATS = ('float', 'double', 'long double')
 
 
 class Invalid(Exception):
   """The recording can't be turned into a map."""
+
+
+class Num(str):
+  """A JSON number, kept as the text the recording writes it in."""
+
+
+def without_descriptions(value):
+  if isinstance(value, dict):
+    return {k: without_descriptions(v) for k, v in value.items() if k != 'description'}
+  if isinstance(value, list):
+    return [without_descriptions(v) for v in value]
+  return value
+
+
+def split_params(text):
+  """A parameter list split at its top-level commas, not those inside template arguments."""
+  out, depth, current = [], 0, ''
+  for ch in text:
+    depth += {'<': 1, '>': -1}.get(ch, 0)
+    if ch == ',' and depth == 0:
+      out.append(current.strip())
+      current = ''
+    else:
+      current += ch
+  if current.strip():
+    out.append(current.strip())
+  return out
 
 
 def parse(identifier):
@@ -47,7 +84,7 @@ def parse(identifier):
   m = IDENT.match(identifier)
   if not m:
     raise Invalid(f'{identifier!r} is not a C++ function identifier this proof handles')
-  params = [p.strip() for p in m['params'].split(',')] if m['params'].strip() else []
+  params = split_params(m['params'])
   cls = m['cls']
   return {'id': identifier, 'cls': cls, 'name': m['name'], 'params': params,
           'const': bool(m['const']), 'ctor': m['name'] == cls.split('::')[-1]}
@@ -57,6 +94,17 @@ def pointer(f):
   """The pointer to member function f, its overload chosen by its parameter types."""
   sig = 'csig' if f['const'] else 'sig'
   return f'replay::{sig}<{", ".join(f["params"])}>::of(&{f["cls"]}::{f["name"]})'
+
+
+def arg_type(f, i):
+  """Parameter i's type: as the identifier spells it for a constructor, else through the member pointer."""
+  if i >= len(f['params']):
+    raise Invalid(f'{f["id"]} takes {len(f["params"])} arguments, the recording gives more')
+  return f['params'][i] if f['ctor'] else f'replay::ArgT<{pointer(f)}, {i}>'
+
+
+def ret_type(f):
+  return f'replay::RetT<{pointer(f)}>'
 
 
 def entry(f, hooked):
@@ -71,15 +119,122 @@ def entry(f, hooked):
   return f'replay::{kind}<{pointer(f)}>("{f["id"]}", "{f["cls"]}")'
 
 
+# ---- values, as the program would write them -------------------------------------
+
+def is_value_form(form):
+  """Whether a form is a value the generated code makes or checks (engine.cpp's value_form)."""
+  if form is None:
+    return False
+  if not isinstance(form, dict):
+    return True
+  if any(k in form for k in FORM_KEYS):
+    return False
+  if 'type' in form or 'epsilon' in form:
+    return any(k in form for k in ('value', 'expected', 'pargs'))
+  return True
+
+
+def c_string(s):
+  """A C++ string literal; bytes outside printable ASCII as octal escapes, which can't run into what follows."""
+  out = ['"']
+  for b in s.encode('utf-8'):
+    c = chr(b)
+    if c in '"\\':
+      out.append('\\' + c)
+    elif 0x20 <= b < 0x7F and c != '?':
+      out.append(c)
+    else:
+      out.append('\\%03o' % b)
+  out.append('"')
+  return ''.join(out)
+
+
+def number(text):
+  """A JSON number as a C++ literal: the same text; an integer too big for long long gets ULL."""
+  if re.fullmatch(r'-?\d+', text) and int(text) > 9223372036854775807:
+    return text + 'ULL'
+  return text
+
+
+def render(form, t=None):
+  """The C++ expression for a recorded value at a position of type t (None inside a construction)."""
+  if isinstance(form, bool):
+    return 'true' if form else 'false'
+  if form is None:
+    return 'nullptr'
+  if isinstance(form, Num):
+    return number(form)
+  if isinstance(form, str):
+    lit = c_string(form)
+    return f'replay::text<{t}>({lit})' if t else lit
+  if isinstance(form, list):
+    elem = f'replay::Elem<{t}>' if t else None
+    return '{' + ', '.join(render(e, elem) for e in form) + '}'
+  if not isinstance(form, dict):
+    raise Invalid(f'{form!r} is not a value')
+  if any(k in form for k in FORM_KEYS):
+    raise Invalid(f'{json.dumps(form)} is not a value the generated code can make')
+  if 'type' in form:
+    x = form['type']
+    if 'pargs' in form:
+      return f'{x}(' + ', '.join(render(a) for a in form['pargs']) + ')'
+    v = form.get('value', form.get('expected'))
+    if x in FLOATS and v in ('NaN', 'Infinity', '-Infinity'):
+      limit = 'quiet_NaN' if v == 'NaN' else 'infinity'
+      return f'{"-" if v == "-Infinity" else ""}std::numeric_limits<{x}>::{limit}()'
+    if isinstance(v, list):
+      return f'{x}{{' + ', '.join(render(e, f'replay::Elem<{x}>') for e in v) + '}'
+    return f'{x}{{{render(v, x)}}}'
+  if 'epsilon' in form:
+    return render(form['expected'], t)
+  return '{' + ', '.join('{' + render(k) + ', ' + render(v) + '}' for k, v in form.items()) + '}'
+
+
+def written(form, key):
+  """The value a set, out or in/out form writes under `key`, keeping its type."""
+  if 'type' in form:
+    out = {'type': form['type'], key: form[key]}
+    return out
+  return form[key]
+
+
+def value_entry(path, t, form, make, check, epsilon=None):
+  p = f'replay::Plain<{t}>'
+  expr = render(form, t)
+  mk = f'+[]() -> {p} {{ return {expr}; }}' if make else 'nullptr'
+  if not check:
+    eq = 'nullptr'
+  elif epsilon is not None:
+    eq = (f'+[](const void* a) -> bool {{ return replay::within(*static_cast<const {p}*>(a), {expr}, '
+          f'{number(epsilon)}); }}')
+  else:
+    eq = (f'+[](const void* a) -> bool {{ return replay::equals<{p}>(*static_cast<const {p}*>(a), '
+          f'[]() -> {p} {{ return {expr}; }}()); }}')
+  return f'replay::value<{t}>("{path}", {mk}, {eq})'
+
+
+def exception_entry(path, form, can_raise):
+  if isinstance(form, str):
+    e, thrown = form, f'{form}()'
+  elif isinstance(form, dict) and 'type' in form:
+    e = form['type']
+    thrown = render(form) if ('pargs' in form or 'value' in form) else f'{e}()'
+  else:
+    raise Invalid(f'exception {json.dumps(form)}: write it as its type, or as a value with "type" '
+                  '(the constructor-call form is retired)')
+  raise_fn = f'+[] {{ throw {thrown}; }}' if can_raise else 'nullptr'
+  return f'replay::exception<{e}>("{path}", "{e}", {raise_fn})'
+
+
 def generate(recording, view):
   lines = []
   with open(recording, encoding='utf-8') as fh:
-    for number, line in enumerate(fh, 1):
+    for number_, line in enumerate(fh, 1):
       if line.strip():
         try:
-          lines.append(json.loads(line))
+          lines.append(without_descriptions(json.loads(line, parse_int=Num, parse_float=Num)))
         except json.JSONDecodeError as e:
-          raise Invalid(f'recording line {number}, column {e.colno}: {e.msg}') from e
+          raise Invalid(f'recording line {number_}, column {e.colno}: {e.msg}') from e
   config, records = lines[0], lines[1:]
   table = config.get('symbol-table', {})
   implementation = view == 'implementation'
@@ -88,7 +243,7 @@ def generate(recording, view):
     return table.get(fn, fn)
 
   top, hooked, checked, members = {}, {}, {}, {}  # members: (owner class, member) -> member type
-  builders, exceptions, transfers = {}, {}, {}
+  values, exceptions, transfers = {}, {}, {}
   classes = {}  # plain name -> class of the object a top-level constructor bound
 
   def member(name, member_type):
@@ -98,15 +253,51 @@ def generate(recording, view):
       raise Invalid(f'{name}: {owner} is not bound by a top-level constructor')
     members.setdefault((classes[owner], member_name), member_type)
 
-  def result_parts(entry_, matched):
-    """Check calls, values and exceptions of one record or call."""
-    if 'exception' in entry_:
-      form = entry_['exception']
-      if isinstance(form, dict):
-        g = parse(full(form['fn']))
-        exceptions[g['id']] = f'replay::exception_ctor<{", ".join([g["cls"]] + g["params"])}>("{g["id"]}")'
-      else:
-        exceptions[form] = f'replay::exception_type<{form}>("{form}")'
+  def add_value(path, t, form, make, check, epsilon=None):
+    values[path] = value_entry(path, t, form, make, check, epsilon)
+
+  def result_values(result, f, base, matched):
+    """The values in a result form: checked, and made when the call is played back; its checks' values."""
+    if not isinstance(result, dict) or 'fn' not in result:
+      r = None if f['ctor'] else ret_type(f)
+      eps = result.get('epsilon') if isinstance(result, dict) else None
+      if r and is_value_form(result):
+        add_value(f'{base}.res', r, result, matched, True, eps)
+      elif r and isinstance(result, dict) and 'set' in result and 'expected' in result:
+        add_value(f'{base}.res', r, written(result, 'expected'), matched, True, eps)
+      elif (r and matched and isinstance(result, dict) and ('pargs' in result or 'value' in result)
+            and any(k in result for k in ('set', 'move', 'copy'))):
+        obj = result.get('type', f'replay::ObjectT<{r}>')
+        built = {'type': obj, 'pargs': result['pargs']} if 'pargs' in result else {'type': obj, 'value': result['value']}
+        add_value(f'{base}.val', obj, built, True, False)
+    if isinstance(result, dict):
+      for j, chk in enumerate(result.get('check', [])):
+        g = parse(full(chk['fn']))
+        checked[g['id']] = g
+        cbase = f'{base}k{j}'
+        for n, a in enumerate(chk.get('pargs', [])):
+          if is_value_form(a):
+            add_value(f'{cbase}.a{n}', arg_type(g, n), a, True, False)
+        result_values(chk.get('result'), g, cbase, False)
+
+  def call_values(rec, f, base, matched):
+    """The values a record or matched call writes: its arguments, out parameters, result and exception."""
+    for i, a in enumerate(rec.get('pargs', [])):
+      t = arg_type(f, i)
+      if isinstance(a, dict) and 'set' in a:
+        if 'value' in a:
+          add_value(f'{base}.a{i}', t, written(a, 'value'), not matched, matched)
+        if 'expected' in a:
+          add_value(f'{base}.o{i}', t, written(a, 'expected'), matched, True, a.get('epsilon'))
+      elif is_value_form(a):
+        add_value(f'{base}.a{i}', t, a, not matched, matched, a.get('epsilon') if isinstance(a, dict) else None)
+    if 'exception' in rec:
+      exceptions[f'{base}.exc'] = exception_entry(f'{base}.exc', rec['exception'], matched)
+    elif 'result' in rec:
+      result_values(rec['result'], f, base, matched)
+
+  def parts(entry_, matched):
+    """Copies and moves of one record or call: hook the type's constructors or assignments."""
     if matched:  # an argument copied or moved into a by-value parameter: hook that type's constructors
       params = parse(full(entry_['fn']))['params']
       for k, form in enumerate(entry_.get('pargs', [])):
@@ -116,53 +307,57 @@ def generate(recording, view):
     result = entry_.get('result')
     if not isinstance(result, dict):
       return
-    for chk in result.get('check', []):
-      g = parse(full(chk['fn']))
-      checked[g['id']] = g
-    if matched and 'value' in result:
-      g = parse(full(result['value']['fn']))
-      builders[g['id']] = f'replay::builder<{", ".join([g["cls"]] + g["params"])}>("{g["id"]}")'
     if matched and ('copy' in result or 'move' in result):
       f = parse(full(entry_['fn']))
       transfers[f['id']] = f'replay::assignments<{pointer(f)}>()'
     if matched and '.' in result.get('set', ''):  # a member initialised in place from the result
       member(result['set'], f'replay::RetOf<{pointer(parse(full(entry_["fn"])))}>')
 
-  for rec in records:
+  for k, rec in enumerate(records):
     f = parse(full(rec['fn']))
     if 'new_id' in f:
       raise Invalid(f'{f["new_id"]}: a top-level record is a plain construction, never a new expression')
     top[f['id']] = f
     if f['ctor'] and 'ctor' in rec:
       classes[rec['ctor']['set']] = f['cls']
-    result_parts(rec, False)
+    base = f'r{k}'
+    result = rec.get('result')
+    result_is_call = isinstance(result, dict) and 'fn' in result
+    call_values({key: v for key, v in rec.items() if not (key == 'result' and result_is_call)}, f, base, False)
+    if result_is_call and not implementation:  # the surface view takes that call's result as the value
+      result_values(result.get('result'), f, base, False)
+    parts(rec, False)
     if not implementation:
       continue
     entries = list(rec.get('calls', []))
-    if isinstance(rec.get('result'), dict) and 'fn' in rec['result']:
-      entries.append(rec['result'])
-    for c in entries:
+    if result_is_call:
+      entries.append(result)
+    for i, c in enumerate(entries):
       g = parse(full(c['fn']))
       h = hooked.setdefault(g['id'], dict(g, plain_named=False, new_named=''))
       if 'new_id' in g:
         h['new_named'] = g['new_id']  # one hook serves both forms of a constructor
       else:
         h['plain_named'] = True
-      result_parts(c, True)
+      call_values(c, g, f'{base}c{i}', True)
+      parts(c, True)
       name = c.get('ctor', {}).get('set', '')
       if g['ctor'] and '.' in name:
         member(name, g['cls'])
 
   out = [f'// Generated by replay_gen.py from {recording.replace(chr(92), "/").split("/")[-1]} '
          f'for the {view} view; do not edit.',
-         '#pragma once', '', '#include <replay_detail.hpp>', '']
-  init = config.get('init')
-  if init:
-    out.append(f'#include "{init["file"]}"')
-    out.append(f'#define SETUP_CALL {init.get("setup") or "(void)0"}')
-    out.append(f'#define TEARDOWN_CALL {init.get("teardown") or "(void)0"}')
-  else:
-    out += ['#define SETUP_CALL (void)0', '#define TEARDOWN_CALL (void)0']
+         '#pragma once', '']
+  for imp in config.get('imports', []):
+    if not isinstance(imp, str) or not INCLUDE.match(imp):
+      raise Invalid(f'imports: {imp!r} is not a single #include line')
+    out.append(imp)
+  out += ['', '#include <replay_detail.hpp>', '']
+  init = config.get('init', {})
+  if 'file' in init:
+    raise Invalid('init.file is replaced by imports: list the file there')
+  out.append(f'#define SETUP_CALL {init.get("setup") or "(void)0"}')
+  out.append(f'#define TEARDOWN_CALL {init.get("teardown") or "(void)0"}')
   out.append('')
   tags = []
   for (owner_cls, member_name), member_type in members.items():
@@ -183,7 +378,7 @@ def generate(recording, view):
   for tag, owner_cls, member_name in tags:
     out.append(f'        replay::member<replay_generated::{tag}, {owner_cls}>("{owner_cls}", "{member_name}"),')
   out += ['    },', '    {']
-  out += [f'        {b},' for b in builders.values()]
+  out += [f'        {v},' for v in values.values()]
   out += ['    },', '    {']
   out += [f'        {x},' for x in exceptions.values()]
   out += ['    },', '    {']
@@ -196,7 +391,7 @@ def main():
   recording, view, output = sys.argv[1:4]
   try:
     text = generate(recording, view)
-  except (Invalid, ValueError, KeyError, IndexError) as e:
+  except (Invalid, ValueError, KeyError, IndexError, TypeError) as e:
     print(f'replay_gen: {e}', file=sys.stderr)
     return 2
   with open(output, 'w', encoding='utf-8') as fh:

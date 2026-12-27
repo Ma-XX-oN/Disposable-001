@@ -3,7 +3,9 @@
 A meta path finder in front of the normal one: when a module of the code under
 test has executed, it replaces each function the recording names, on the
 class that defines it, with a wrapper that calls Engine.intercept().  The
-source carries no Replay markers, and nothing else is touched.
+source carries no Replay markers, and nothing else is touched.  Once the
+recording's imports have run, Engine.wrap() also wraps, through their names,
+any function the hook didn't reach.
 """
 
 import functools
@@ -13,25 +15,32 @@ import os
 import sys
 
 
+def wrap_function(cls, attr, fid, engine):
+  """Replace cls.attr with a wrapper that routes calls to engine.intercept(), once."""
+  original = vars(cls).get(attr)
+  if original is None or hasattr(original, '__replay_original__'):
+    return
+
+  @functools.wraps(original)
+  def wrapper(obj, *args, **kwargs):
+    return engine.intercept(fid, original, obj, args, kwargs)
+  wrapper.__replay_original__ = original
+  setattr(cls, attr, wrapper)
+
+
 def wrap_module(module, engine, ids):
-  """Wrap the functions in `ids` that `module`'s own classes define."""
+  """Wrap the functions in `ids` that `module`'s own classes define.
+
+  An identifier such as Stack.push or kinds.Kinds.label names the class by
+  its last part before the function's.
+  """
   for fid in ids:
-    cls_name, _, attr = fid.rpartition('.')
-    cls = getattr(module, cls_name, None)
-    if not isinstance(cls, type) or cls.__module__ != module.__name__:
+    parts = fid.split('.')
+    if len(parts) < 2:
       continue
-    original = vars(cls).get(attr)
-    if original is None or hasattr(original, '__replay_original__'):
-      continue
-
-    def make(fid, original):
-      @functools.wraps(original)
-      def wrapper(obj, *args, **kwargs):
-        return engine.intercept(fid, original, obj, args, kwargs)
-      wrapper.__replay_original__ = original
-      return wrapper
-
-    setattr(cls, attr, make(fid, original))
+    cls = getattr(module, parts[-2], None)
+    if isinstance(cls, type) and cls.__module__ == module.__name__:
+      wrap_function(cls, parts[-1], fid, engine)
 
 
 class _Loader(importlib.abc.Loader):
