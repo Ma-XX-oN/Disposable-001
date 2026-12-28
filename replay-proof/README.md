@@ -93,6 +93,17 @@ Stage 3d, part 1a, covers a Plan on a Geo:
 - both: a played-back result of an abstract type, built as the class `type`
   names, and an ERROR without `type`.
 
+Stage 3d, part 1b, covers a Chooser that calls back what it's given:
+
+- free functions, at the top level and in `calls`, with no `obj`;
+- a function passed as a value (C++ `{"type": "bool(int, int)", "value":
+  "less(int, int)"}`, Python `{"type": "function", "value": "less"}`), and
+  an object with a call operator, constructed by a record and passed by
+  name; the calls the API under test makes to them are checked, and played
+  back from the recording while they're skeletons;
+- a callable built by Replay from its type alone (`{"type": "Less"}`), whose
+  copy has no name, so its calls aren't listed.
+
 Each case lays one code state (`<lang>/stages/<state>/`) over the code under
 test (`<lang>/src/`) in a fresh working copy and runs one recording in one
 view:
@@ -184,5 +195,11 @@ view:
 | 83 | geo-skeleton | plan | implementation | PASS, Geo's calls played back: a Square built for an abstract Shape, by-value arguments destroyed once |
 | 84 | geo-skeleton | plan | surface | FAIL `not_implemented`, interaction 3 |
 | 85 | geo-skeleton | plan-abstract-untyped | implementation | ERROR `invalid_recording`: an abstract result played back with no `type` |
+| 86 | written | chooser | surface | PASS: a function and a callable object passed in, a free function under test |
+| 87 | written | chooser | implementation | PASS, every call real: the callbacks' calls checked |
+| 88 | callbacks-skeleton | chooser | implementation | PASS, the callbacks' calls played back from the recording |
+| 89 | callbacks-skeleton | chooser | surface | FAIL `not_implemented`, interaction 3, `actual.fn` the free function `less` |
+| 90 | written | chooser-value | surface / implementation | PASS: a callable built from its type, a free function at the top level |
+| 91 | written | chooser-bad-function | surface | ERROR `invalid_recording`: a function value naming no such function (C++: parameters that differ from the type's) |
 
 Run one language: `python run_cases.py <python|cpp>`.

@@ -40,8 +40,8 @@ import json
 import re
 import sys
 
-IDENT = re.compile(r'^(?P<cls>[A-Za-z_]\w*(?:::[A-Za-z_]\w*)*)::(?P<name>~?[A-Za-z_]\w*)'
-                   r'\((?P<params>[^()]*)\)(?P<const>\s+const)?$')
+QUALIFIED_NAME = re.compile(r'^(?:(?P<cls>[A-Za-z_]\w*(?:::[A-Za-z_]\w*)*)::)?'
+                            r'(?P<name>~?[A-Za-z_]\w*|operator\(\))$')
 INCLUDE = re.compile(r'^#include\s*(?:"[^"\n]+"|<[^>\n]+>)$')
 FORM_KEYS = ('set', 'get', 'copy', 'move', 'fn', 'obj')
 FLOATS = ('float', 'double', 'long double')
@@ -64,10 +64,10 @@ def without_descriptions(value):
 
 
 def split_params(text):
-  """A parameter list split at its top-level commas, not those inside template arguments."""
+  """A parameter list split at its top-level commas, not those inside template arguments or parentheses."""
   out, depth, current = [], 0, ''
   for ch in text:
-    depth += {'<': 1, '>': -1}.get(ch, 0)
+    depth += {'<': 1, '>': -1, '(': 1, ')': -1}.get(ch, 0)
     if ch == ',' and depth == 0:
       out.append(current.strip())
       current = ''
@@ -78,26 +78,45 @@ def split_params(text):
   return out
 
 
+def split_call(text):
+  """(name, parameter list) of `name(params)`: the last top-level parentheses, which may nest, as in
+  `pick(bool (*)(int, int))`; None if it isn't one."""
+  if not text.endswith(')'):
+    return None
+  depth = 0
+  for i in range(len(text) - 1, -1, -1):
+    depth += {')': 1, '(': -1}.get(text[i], 0)
+    if depth == 0:
+      return text[:i].strip(), text[i + 1:-1]
+  return None
+
+
 def parse(identifier):
+  """A function identifier: a member (`C::f(int) const`), a constructor, a free function (`f(int)`,
+  `ns::f(int)`) or a static member, the last two alike, or a call operator (`C::operator()(int)`)."""
   if identifier.startswith('new '):  # a `new` expression: the same constructor, told apart at run time
     f = parse(identifier[4:])
     if not f['ctor']:
       raise Invalid(f'{identifier!r}: only a constructor can be a new expression')
     f['new_id'] = identifier
     return f
-  m = IDENT.match(identifier)
+  text, const = identifier, False
+  if text.endswith(' const'):
+    text, const = text[:-len(' const')].rstrip(), True
+  call = split_call(text)
+  m = QUALIFIED_NAME.match(call[0]) if call else None
   if not m:
     raise Invalid(f'{identifier!r} is not a C++ function identifier this proof handles')
-  params = split_params(m['params'])
-  cls = m['cls']
-  return {'id': identifier, 'cls': cls, 'name': m['name'], 'params': params,
-          'const': bool(m['const']), 'ctor': m['name'] == cls.split('::')[-1]}
+  cls = m['cls'] or ''
+  return {'id': identifier, 'cls': cls, 'name': m['name'], 'params': split_params(call[1]),
+          'const': const, 'ctor': bool(cls) and m['name'] == cls.split('::')[-1]}
 
 
 def pointer(f):
-  """The pointer to member function f, its overload chosen by its parameter types."""
+  """The pointer to f, a member or a free function, its overload chosen by its parameter types."""
   sig = 'csig' if f['const'] else 'sig'
-  return f'replay::{sig}<{", ".join(f["params"])}>::of(&{f["cls"]}::{f["name"]})'
+  name = f'{f["cls"]}::{f["name"]}' if f['cls'] else f['name']
+  return f'replay::{sig}<{", ".join(f["params"])}>::of(&{name})'
 
 
 def arg_type(f, i):
@@ -187,6 +206,8 @@ def render(form, t=None):
     return form['symbol']
   if 'compare' in form:
     return render(value_part(form), t)
+  if 'type' in form and function_type(form['type']):
+    return function_value(form)
   if 'type' in form:
     x = form['type']
     if 'pargs' in form:
@@ -201,6 +222,32 @@ def render(form, t=None):
   if 'epsilon' in form:
     return render(form['expected'], t)
   return '{' + ', '.join('{' + render(k) + ', ' + render(v) + '}' for k, v in form.items()) + '}'
+
+
+def function_type(text):
+  """Whether a `type` is a function type, such as `bool(int, int)`: its return type, then its parameters."""
+  call = split_call(text) if isinstance(text, str) else None
+  return bool(call) and bool(call[0]) and '(' not in call[0]
+
+
+def function_value(form):
+  """A function passed as a value (REPLAY.md "Arguments"): {"type": "bool(int, int)", "value":
+  "less(int, int)"} is a pointer to the function `value` names, its overload chosen by the type."""
+  call = split_call(form.get('value')) if isinstance(form.get('value'), str) else None
+  if not call or not QUALIFIED.match(call[0]):
+    raise Invalid(f'{json.dumps(form)}: a function is written as its type and, in "value", its name and '
+                  'parameters, such as "less(int, int)"')
+  want = [p.replace(' ', '') for p in split_params(split_call(form['type'])[1])]
+  if [p.replace(' ', '') for p in split_params(call[1])] != want:
+    raise Invalid(f'{json.dumps(form)}: the function\'s parameters and the type\'s differ')
+  return f'static_cast<std::add_pointer_t<{form["type"]}>>(&{call[0]})'
+
+
+def type_only(form):
+  """Whether a form is a type alone, such as {"type": "Less"}: unchecked where Replay checks, and built with
+  its default construction, T{}, where Replay makes one (REPLAY.md "Arguments")."""
+  return isinstance(form, dict) and 'type' in form and not any(
+      k in form for k in ('value', 'expected', 'pargs', 'epsilon', 'compare') + FORM_KEYS)
 
 
 def written(form, key):
@@ -415,6 +462,8 @@ def generate(recording, view):
           add_value(f'{base}.o{i}', t, written(a, 'expected'), matched, True, a.get('epsilon'))
       elif is_value_form(a):
         add_value(f'{base}.a{i}', t, a, not matched, matched, a.get('epsilon') if isinstance(a, dict) else None)
+      elif type_only(a) and not matched:  # Replay passes it: a value of its type, default-built
+        add_value(f'{base}.a{i}', t, {'type': a['type'], 'value': []}, True, False)
     if 'exception' in rec:
       exceptions[f'{base}.exc'] = exception_entry(f'{base}.exc', rec['exception'], matched)
     elif 'result' in rec:

@@ -405,6 +405,32 @@ PY_STAGE3D = [
    {'status': 'ERROR', 'reason': 'invalid_recording'}, False),
 ]
 
+# Stage 3d-1b: free functions at the top level and in calls, and callables
+# the API under test calls back: a function passed as a value, and an object
+# with a call operator, named; while they're skeletons, their calls are
+# played back from the recording. A callable built by Replay from a type.
+CALLBACK_CASES = [
+  ('86 Chooser surface', 'written', 'chooser', 'surface', {'status': 'PASS', 'verified': 5}, True),
+  ('87 Chooser implementation, all written', 'written', 'chooser', 'implementation',
+   {'status': 'PASS', 'verified': 11, 'real_calls': 6, 'played_back': 0}, True),
+  ('88 Chooser implementation, the callbacks skeletons', 'callbacks-skeleton', 'chooser', 'implementation',
+   {'status': 'PASS', 'verified': 11, 'real_calls': 0, 'played_back': 6}, True),
+  ('90 a callable built from its type, surface', 'written', 'chooser-value', 'surface',
+   {'status': 'PASS', 'verified': 3}, True),
+  ('90 a callable built from its type, implementation', 'written', 'chooser-value', 'implementation',
+   {'status': 'PASS', 'verified': 3}, True),
+  ('91 a function value naming no such function', 'written', 'chooser-bad-function', 'surface',
+   {'status': 'ERROR', 'reason': 'invalid_recording'}, False),
+]
+CPP_STAGE3D += CALLBACK_CASES[:3] + [
+  ('89 Chooser surface, the callbacks skeletons', 'callbacks-skeleton', 'chooser', 'surface',
+   {'status': 'FAIL', 'reason': 'not_implemented', 'interaction': 3, 'actual.fn': Prefix('less(')}, False),
+] + CALLBACK_CASES[3:]
+PY_STAGE3D += CALLBACK_CASES[:3] + [
+  ('89 Chooser surface, the callbacks skeletons', 'callbacks-skeleton', 'chooser', 'surface',
+   {'status': 'FAIL', 'reason': 'not_implemented', 'interaction': 3, 'actual.fn': 'less'}, False),
+] + CALLBACK_CASES[3:]
+
 CASES = {'python': PY_CASES + FAILURE_CASES + PY_STAGE2 + PY_STAGE3A + PY_STAGE3B + PY_STAGE3C + PY_STAGE3D,
          'cpp': CPP_CASES + FAILURE_CASES + CPP_STAGE2 + CPP_STAGE3A + CPP_STAGE3B + CPP_STAGE3C + CPP_STAGE3D}
 

@@ -2,7 +2,7 @@
 
 A meta path finder in front of the normal one: when a module of the code under
 test has executed, it replaces each function the recording names, on the
-class that defines it, with a wrapper that calls Engine.intercept().  The
+class or module that defines it, with a wrapper that calls Engine.intercept().  The
 source carries no Replay markers, and nothing else is touched.  Once the
 recording's imports have run, Engine.wrap() also wraps, through their names,
 any function the hook didn't reach.
@@ -11,31 +11,46 @@ any function the hook didn't reach.
 import functools
 import importlib.abc
 import importlib.machinery
+import inspect
 import os
 import sys
 
+FREE = object()  # the receiver Engine.intercept() gets for a free function: none
 
-def wrap_function(cls, attr, fid, engine):
-  """Replace cls.attr with a wrapper that routes calls to engine.intercept(), once."""
-  original = vars(cls).get(attr)
+
+def wrap_function(owner, attr, fid, engine, free=False):
+  """Replace owner.attr, a class's function or, when `free`, a module's, with a wrapper that routes calls
+  to engine.intercept(), once."""
+  original = vars(owner).get(attr)
   if original is None or hasattr(original, '__replay_original__'):
     return
 
-  @functools.wraps(original)
-  def wrapper(obj, *args, **kwargs):
-    return engine.intercept(fid, original, obj, args, kwargs)
+  if free:
+    @functools.wraps(original)
+    def wrapper(*args, **kwargs):
+      return engine.intercept(fid, original, FREE, args, kwargs)
+  else:
+    @functools.wraps(original)
+    def wrapper(obj, *args, **kwargs):
+      return engine.intercept(fid, original, obj, args, kwargs)
   wrapper.__replay_original__ = original
-  setattr(cls, attr, wrapper)
+  setattr(owner, attr, wrapper)
 
 
 def wrap_module(module, engine, ids):
-  """Wrap the functions in `ids` that `module`'s own classes define.
+  """Wrap the functions in `ids` that `module` or its own classes define.
 
   An identifier such as Stack.push or kinds.Kinds.label names the class by
-  its last part before the function's.
+  its last part before the function's. A free function is named by itself,
+  such as less, or after its module, such as chooser.less.
   """
   for fid in ids:
     parts = fid.split('.')
+    if len(parts) == 1 or parts[-2] == module.__name__.rpartition('.')[2]:
+      fn = vars(module).get(parts[-1])
+      if inspect.isfunction(fn) and fn.__module__ == module.__name__:
+        wrap_function(module, parts[-1], fid, engine, free=True)
+        continue
     if len(parts) < 2:
       continue
     cls = getattr(module, parts[-2], None)

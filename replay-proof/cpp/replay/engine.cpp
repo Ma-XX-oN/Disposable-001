@@ -348,7 +348,7 @@ Args call_args(const Json& forms, const std::string& base) {
         a.value = value_at(at(base, ".a", k));
       else
         a.out_only = true;
-    } else if (value_form(f)) {
+    } else if (value_form(f) || f.has("type")) {  // a value, or a type alone, which replay_gen.py builds as T{}
       a.value = value_at(at(base, ".a", k));
     } else {
       fail_error("invalid_recording", "argument " + std::to_string(k + 1) + ": " + f.dump() + " isn't a value Replay can pass");
@@ -585,7 +585,11 @@ void run_record(int index) {
     try {
       if (e.ctor) {
         obj = e.construct(args, err);
+      } else if (e.free) {  // a free function or a static member: no `obj`
+        if (rec.has("obj")) fail_error("invalid_recording", rec["fn"].s + " is a free function: it takes no obj");
+        actual = e.call(nullptr, args, err);
       } else {
+        if (!rec.has("obj")) fail_error("invalid_recording", rec["fn"].s + " is a member function: it needs an obj");
         const Name& target = lookup(rec["obj"]["get"].s);
         if (!target.object) fail_error("invalid_recording", rec["obj"]["get"].s + " isn't an object");
         actual = e.call(const_cast<void*>(target.ptr), args, err);
@@ -781,7 +785,10 @@ CallState begin_call(const char* id, const void* self, const Json& args, bool ct
   if (full_id(exp["fn"].s) != id)
     fail("call_mismatch", "expected " + full_id(exp["fn"].s) + ", got " + id, label(index), &exp, &actual,
          caller_frames());
-  if (!ctor) {
+  if (!ctor && !self) {  // a free function or a static member: no receiver
+    if (exp.has("obj")) fail_error("invalid_recording", full_id(exp["fn"].s) + " is a free function: it takes no obj");
+  } else if (!ctor) {
+    if (!exp.has("obj")) fail_error("invalid_recording", full_id(exp["fn"].s) + " is a member function: it needs an obj");
     Name& want = lookup(exp["obj"]["get"].s);
     if (want.object && want.first_use) {  // returned in registers: the first call on it says where it is
       want.ptr = self;

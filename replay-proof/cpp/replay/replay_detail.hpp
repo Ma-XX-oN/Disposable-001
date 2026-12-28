@@ -393,11 +393,17 @@ ExceptionEntry exception(const char* path, const char* name, void (*raise)()) {
 
 // ---- choosing an overload by its parameter types --------------------------------
 
-/** sig<int>::of(&Array::set) is the non-const set(int); csig for a const one. */
+/**
+ * sig<int>::of(&Array::set) is the non-const set(int); csig for a const one.
+ * sig also takes a free function or a static member, such as
+ * sig<int, int>::of(&less).
+ */
 template <class... A>
 struct sig {
   template <class C, class R>
   static constexpr auto of(R (C::*p)(A...)) { return p; }
+  template <class R>
+  static constexpr auto of(R (*p)(A...)) { return p; }
 };
 template <class... A>
 struct csig {
@@ -416,6 +422,13 @@ struct Traits<R (C::*)(A...)> {
 template <class C, class R, class... A>
 struct Traits<R (C::*)(A...) const> {
   using Class = C;
+  using Ret = R;
+  using Params = std::tuple<A...>;
+};
+/** A free function or a static member: no class, no receiver. */
+template <class R, class... A>
+struct Traits<R (*)(A...)> {
+  using Class = void;
   using Ret = R;
   using Params = std::tuple<A...>;
 };
@@ -716,8 +729,11 @@ void out_real(const CallState& call, std::size_t index, const View& actual);
 const ValueEntry* out_played(const CallState& call, std::size_t index);
 void out_bind(const CallState& call, std::size_t index, const void* value, Copier copy);
 #ifdef REPLAY_INTERCEPT
-/** intercept.cpp: the hidden pointer to the caller's object, as the running hooked call arrived with it. */
-const void* return_slot();
+/**
+ * intercept.cpp: the hidden pointer to the caller's object, as the running
+ * hooked call arrived with it; `member` says whether a `this` comes first.
+ */
+const void* return_slot(bool member);
 /**
  * intercept.cpp: whether the running hooked constructor, of `self`, was
  * called by a `new` expression (REPLAY.md "Constructions in calls"): `self`
@@ -899,6 +915,7 @@ struct Entry {
   std::string new_id;  ///< hooked constructor: its `new T::T(...)` identifier, when the recording names it
   std::string cls;  ///< the class it belongs to
   bool ctor = false;
+  bool free = false;  ///< a free function or a static member: called with no receiver
   const std::type_info* params = nullptr;                        ///< constructor: typeid(void (*)(A...)), to find its symbol
   std::function<void*(const Args&, std::string&)> construct;     ///< top-level constructor
   std::function<Ret(void*, const Args&, std::string&)> call;     ///< top-level method, or a check
@@ -950,8 +967,14 @@ Ret call_with(void* self, const Args& args, std::string& err, std::index_sequenc
   auto box = std::make_unique<Box<Held<std::tuple_element_t<I, Params>>...>>();
   auto& held = box->held;
   if (!fill_all<Params>(held, args, err, seq)) return Ret{};
-  C* obj = static_cast<C*>(self);
-  auto invoke = [&]() -> R { return (obj->*P)(std::get<I>(held).pass()...); };
+  auto invoke = [&]() -> R {
+    if constexpr (std::is_void_v<C>) {  // a free function: no receiver
+      (void)self;
+      return P(std::get<I>(held).pass()...);
+    } else {
+      return (static_cast<C*>(self)->*P)(std::get<I>(held).pass()...);
+    }
+  };
   Ret ret;
   if constexpr (std::is_void_v<R>) {
     invoke();
@@ -969,12 +992,13 @@ Ret call_with(void* self, const Args& args, std::string& err, std::index_sequenc
   return ret;
 }
 
-/** A top-level method, or a function a check calls. */
+/** A top-level method or free function, or a function a check calls. */
 template <auto P>
 Entry method(const char* id, const char* cls) {
   Entry e;
   e.id = id;
   e.cls = cls;
+  e.free = std::is_void_v<typename Traits<decltype(P)>::Class>;
   e.target = code_address(P);
   e.call = [](void* self, const Args& args, std::string& err) {
     return call_with<P>(self, args, err,
@@ -1115,7 +1139,7 @@ R run_hooked(const char* id, const void* self, const Json& args, const View* vie
   const void* slot = nullptr;
   if constexpr (!std::is_void_v<R> && !std::is_reference_v<R> && !writable_v<R> && !is_pointer_like_v<R> &&
                 std::is_class_v<Plain<R>>) {
-    if constexpr (returned_in_memory<Plain<R>>()) slot = return_slot();
+    if constexpr (returned_in_memory<Plain<R>>()) slot = return_slot(self != nullptr);
   }
   CallState call = begin_call(id, self, args, false, views);
   if (call.pass) return original();
@@ -1319,7 +1343,25 @@ struct Hook<P, R (C::*)(A...) const> {
   }
 };
 
-/** A hooked method; it can be a top-level call too. */
+/** A free function or a static member: the hook has no receiver. */
+template <auto P, class R, class... A>
+struct Hook<P, R (*)(A...)> {
+  static inline const char* id = nullptr;
+  static inline R (*original)(typename HookParamOf<A>::type...) = nullptr;
+
+  static R replacement(typename HookParamOf<A>::type... a) {
+    const std::array<View, sizeof...(A) + 1> views{view_of<A>(param_of<A>(a))..., View{}};
+    return run_hooked<R>(
+        id, nullptr, args_json(param_of<A>(a)...), views.data(),
+        [&]() -> R { return original(static_cast<typename HookParamOf<A>::type&&>(a)...); },
+        [&](const CallState& call, bool real) {
+          after_params<A...>(call, real, param_of<A>(a)...);
+          if (!real) destroy_played_back<A...>(param_of<A>(a)...);
+        });
+  }
+};
+
+/** A hooked method or free function; it can be a top-level call too. */
 template <auto P>
 Entry hooked_method(const char* id, const char* cls) {
   using H = Hook<P>;

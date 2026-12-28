@@ -29,9 +29,11 @@ import operator
 import os
 import re
 import sys
+import types
 import typing
 
 from replay import NotImplemented as ReplayNotImplemented
+from replay.hook import FREE
 
 ENGINE_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.getcwd())  # the repository root, where the runner runs
@@ -119,6 +121,13 @@ def is_typed(form):
   """Whether a form is a value written with `type`, `epsilon` or `compare` (REPLAY.md "Values")."""
   return (isinstance(form, dict) and any(k in form for k in QUALIFIERS)
           and not any(k in form for k in FORM_KEYS))
+
+
+def type_only(form):
+  """Whether a form is a type alone, such as {"type": "Less"}: unchecked where Replay checks, built with no
+  arguments where Replay passes one (REPLAY.md "Arguments")."""
+  return (isinstance(form, dict) and 'type' in form and not any(
+      k in form for k in ('value', 'expected', 'pargs', 'epsilon', 'compare') + FORM_KEYS))
 
 
 def is_symbol(form):
@@ -280,12 +289,21 @@ class Engine:
     return value
 
   def resolve(self, fid):
-    """(class, attribute) for an identifier such as Stack.push; ERROR if unknown."""
-    cls_name, _, attr = fid.rpartition('.')
-    cls = self.lookup_name(cls_name) if cls_name else MISSING
-    if not isinstance(cls, type) or attr not in vars(cls):
-      raise RecordingError(f'{fid} is not a function the recording\'s imports make visible')
-    return cls, attr
+    """(owner, attribute) for an identifier: a class's function, such as Stack.push, or a free function,
+    such as less or chooser.less, whose owner is its module; ERROR if unknown."""
+    owner_name, _, attr = fid.rpartition('.')
+    if owner_name:
+      owner = self.lookup_name(owner_name)
+      if isinstance(owner, type) and attr in vars(owner):
+        return owner, attr
+      if isinstance(owner, types.ModuleType) and inspect.isfunction(vars(owner).get(attr)):
+        return owner, attr
+    else:
+      fn = self.lookup_name(attr)
+      module = sys.modules.get(getattr(fn, '__module__', None) or '')
+      if inspect.isfunction(fn) and module is not None and vars(module).get(fn.__name__) is fn:
+        return module, fn.__name__
+    raise RecordingError(f'{fid} is not a function the recording\'s imports make visible')
 
   def class_named(self, name):
     """A class the recording's imports make visible, or a built-in one; ERROR if unknown."""
@@ -295,11 +313,18 @@ class Engine:
     return cls
 
   def wrap(self, ids):
-    """Wrap, through their names, intercepted functions the import hook didn't reach."""
+    """Wrap, through their names, intercepted functions the import hook didn't reach. A free function the
+    imports bound by name before it was wrapped is rebound to the wrapper."""
     from replay import hook  # pylint: disable=import-outside-toplevel
     for fid in ids:
-      cls, attr = self.resolve(fid)
-      hook.wrap_function(cls, attr, fid, self)
+      owner, attr = self.resolve(fid)
+      free = isinstance(owner, types.ModuleType)
+      original = vars(owner)[attr]
+      hook.wrap_function(owner, attr, fid, self, free)
+      if free:
+        for name, bound in list(self.namespace.items()):
+          if bound is original:
+            self.namespace[name] = vars(owner)[attr]
 
   def symbol(self, name):
     """The constant a `symbol` names after the recording's imports; ERROR if there is none."""
@@ -332,9 +357,16 @@ class Engine:
     return form
 
   def build_value(self, form, key):
-    """A typed form's value: T(v) from `key`, or T(*pargs); an `epsilon` form's number."""
+    """A typed form's value: T(v) from `key`, or T(*pargs); an `epsilon` form's number; a function, for
+    {"type": "function", "value": "less"}."""
     if 'type' not in form:
       return self.value(form.get(key))
+    if form['type'] == 'function':  # a function passed as a value (REPLAY.md "Arguments")
+      fn = self.lookup_name(form[key]) if isinstance(form.get(key), str) else MISSING
+      if not callable(fn):
+        raise RecordingError(f'{json.dumps(form)}: "{key}" must name a function the recording\'s imports '
+                             'make visible')
+      return fn
     cls = self.class_named(form['type'])
     if 'pargs' in form:
       return cls(*[self.value(a) for a in form['pargs']])
@@ -344,7 +376,9 @@ class Engine:
 
   def typed_matches(self, form, actual, key):
     """Whether a value matches a typed form's `key`: its type exactly, then by `compare`, within
-    `epsilon`, or by value."""
+    `epsilon`, or by value; a function, by being that function."""
+    if form.get('type') == 'function':
+      return actual is self.build_value(form, key) if key in form else callable(actual)
     cls = self.class_named(form['type']) if 'type' in form else None
     if cls is not None and type(actual) is not cls:
       return False
@@ -520,6 +554,8 @@ class Engine:
         return self.build_value(form, 'value')
       empty = self.build_value(form, 'expected') if 'type' in form else form.get('expected')
       return type(empty)() if isinstance(empty, (list, dict, set)) else None
+    if type_only(form):  # a value of its type, such as a callable object, built with no arguments
+      return self.build_value(dict(form, pargs=[]), 'value')
     return self.value(form)
 
   def matches(self, form, actual):
@@ -715,9 +751,11 @@ class Engine:
   # -- the implementation view's interception -----------------------------------
 
   def intercept(self, fid, original, obj, args, kwargs):
-    """One call into a function the recording names in `calls`."""
+    """One call into a function the recording names in `calls`; `obj` is FREE for a free function."""
+    def invoke():
+      return original(*args, **kwargs) if obj is FREE else original(obj, *args, **kwargs)
     if self.depth > 0 or self.top is None or self.internal:
-      return original(obj, *args, **kwargs)   # an API's inside, init's calls, or a check
+      return invoke()   # an API's inside, init's calls, or a check
     index = self.cursor
     label = 'result' if index == self.result_call else index + 1
     actual = {'fn': fid, 'pargs': [jsonable(a) for a in args]}
@@ -728,7 +766,10 @@ class Engine:
     ctor = fid.endswith('.__init__')
     if exp['fn'] != fid:
       self.fail('call_mismatch', f'expected {exp["fn"]}, got {fid}', label, exp, actual)
-    if not ctor and not self.matches(exp.get('obj', {}), obj):
+    if obj is FREE:
+      if 'obj' in exp:
+        raise RecordingError(f'{fid} is a free function: it takes no obj')
+    elif not ctor and not self.matches(exp.get('obj', {}), obj):
       self.fail('receiver_mismatch', f'{fid} was called on another object', label,
                 exp, actual)
     want = exp.get('pargs', [])
@@ -740,7 +781,7 @@ class Engine:
     self.cursor += 1
     self.depth += 1
     try:
-      result = original(obj, *args, **kwargs)
+      result = invoke()
     except ReplayNotImplemented:
       self.depth -= 1
       if ctor:
@@ -797,14 +838,19 @@ class Engine:
     self.cursor = 0
     self.members = []
     self.copies = []
-    cls, attr = self.resolve(rec['fn'])
+    owner, attr = self.resolve(rec['fn'])
+    free = isinstance(owner, types.ModuleType)
+    if free and 'obj' in rec:
+      raise RecordingError(f'{rec["fn"]} is a free function: it takes no obj')
     args = [self.argument(a) for a in rec.get('pargs', [])]
     kwargs = {k: self.argument(v) for k, v in rec.get('nargs', {}).items()}
     raised = None
     actual = None
     try:
       if attr == '__init__':
-        obj = cls(*args, **kwargs)
+        obj = owner(*args, **kwargs)
+      elif free:
+        actual = getattr(owner, attr)(*args, **kwargs)
       else:
         actual = getattr(self.get(rec['obj']['get']), attr)(*args, **kwargs)
     except (Stop, RecordingError):
