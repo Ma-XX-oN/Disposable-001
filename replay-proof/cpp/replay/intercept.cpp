@@ -226,8 +226,9 @@ std::vector<NewFunction> operator_news() {
   for (const auto& f : module_functions())
     if (int kind = new_kind_named(f.first)) add(f.second, kind);
 #else
+  using Add = decltype(add);
   struct Search {
-    decltype(add)* add;
+    Add* found;  // the function that adds one
   } search{&add};
   gum_process_enumerate_modules(
       [](GumModule* m, gpointer data) -> gboolean {
@@ -242,7 +243,8 @@ std::vector<NewFunction> operator_news() {
               std::size_t i = n.find_first_not_of('_');
               if (i != std::string::npos && i > 0 && n.size() > i + 3 && n.compare(i, 2, "Zn") == 0 &&
                   (n[i + 2] == 'w' || n[i + 2] == 'a') && n.compare(i + 4, 2, "Pv") != 0)
-                (*static_cast<Search*>(data)->add)(GSIZE_TO_POINTER(d->address), n[i + 2] == 'w' ? kNew : kNewArray);
+                (*static_cast<Search*>(data)->found)(GSIZE_TO_POINTER(d->address),
+                                                     n[i + 2] == 'w' ? kNew : kNewArray);
               return TRUE;
             },
             data);
@@ -254,7 +256,7 @@ std::vector<NewFunction> operator_news() {
       [](const GumSymbolDetails* d, gpointer data) -> gboolean {
         if (d->name)
           if (int kind = new_kind_named(identifier_of(d->name)))
-            (*static_cast<Search*>(data)->add)(GSIZE_TO_POINTER(d->address), kind);
+            (*static_cast<Search*>(data)->found)(GSIZE_TO_POINTER(d->address), kind);
         return TRUE;
       },
       &search);
