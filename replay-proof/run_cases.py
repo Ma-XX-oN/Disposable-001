@@ -441,11 +441,11 @@ CALLBACK_CASES = [
 # construction, and a std::unique_ptr with a deleter of its own, played back
 # from the function `from` names.
 SHOP_CASES = [
-  ('92 Shop surface', 'written', 'shop', 'surface', {'status': 'PASS', 'verified': 9}, True),
+  ('92 Shop surface', 'written', 'shop', 'surface', {'status': 'PASS', 'verified': 13}, True),
   ('93 Shop implementation, all written', 'written', 'shop', 'implementation',
-   {'status': 'PASS', 'verified': 23, 'real_calls': 14, 'played_back': 0}, True),
+   {'status': 'PASS', 'verified': 39, 'real_calls': 26, 'played_back': 0}, True),
   ('94 Shop implementation, its dependencies skeletons', 'shop-deps-skeleton', 'shop', 'implementation',
-   {'status': 'PASS', 'verified': 23, 'real_calls': 7, 'played_back': 7}, True),
+   {'status': 'PASS', 'verified': 39, 'real_calls': 15, 'played_back': 11}, True),
   ('95 Shop surface, its dependencies skeletons', 'shop-deps-skeleton', 'shop', 'surface',
    {'status': 'FAIL', 'reason': 'not_implemented', 'interaction': 3, 'actual.fn': Prefix('Part::value(')}, False),
   ('96 a new[] recorded as two new', 'written', 'shop-wrong-new', 'implementation',

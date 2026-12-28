@@ -217,6 +217,40 @@ void on_new_leave(GumInvocationContext* ic, gpointer) {
   ++next_allocation;
 }
 
+#if defined(_MSC_VER)
+// MSVC constructs the elements of a `new T[n]` it default-initialises in its
+// runtime's vector constructor iterator, which is given the elements and the
+// constructor, and calls the constructor from a frame of its own. Each call
+// to an iterator under way is kept here: the stack pointer it was entered
+// with, as for an operator new, the elements, and the constructor.
+struct VectorCtor {
+  guint64 sp;
+  const unsigned char* start;
+  guint64 size;  // of all the elements
+  gpointer ctor;
+};
+VectorCtor vector_ctors[16];
+int vector_depth = 0;
+
+void on_vector_enter(GumInvocationContext* ic, gpointer) {
+  const GumCpuContext* c = ic->cpu_context;
+  // (void* elements, size_t size, size_t count, constructor[, destructor])
+#if defined(_M_ARM64)
+  guint64 start = c->x[0], size = c->x[1], count = c->x[2], ctor = c->x[3];
+#else
+  guint64 start = c->rcx, size = c->rdx, count = c->r8, ctor = c->r9;
+#endif
+  if (vector_depth < 16)
+    vector_ctors[vector_depth] = {sp_of(c), reinterpret_cast<const unsigned char*>(start), size * count,
+                                  GSIZE_TO_POINTER(ctor)};
+  ++vector_depth;
+}
+
+void on_vector_leave(GumInvocationContext*, gpointer) {
+  if (vector_depth > 0) --vector_depth;
+}
+#endif
+
 /** The kind of operator new a function's identifier names, or 0: placement new isn't an allocation. */
 int new_kind_named(const std::string& id) {
   std::size_t at = id.rfind("operator new");
@@ -335,9 +369,25 @@ std::string install_hooks(const SymbolMap& map) {
     // Attaching twice to one function, as when one operator new is a jump to
     // another, is refused, and does no harm.
     for (const NewFunction& f : new_functions) gum_interceptor_attach(interceptor, f.fn, listener, nullptr);
+#if defined(_MSC_VER)
+    GumInvocationListener* vectors = gum_make_call_listener(on_vector_enter, on_vector_leave, nullptr, nullptr);
+    for (const auto& f : module_functions())  // `eh vector constructor iterator'(...) and `vector constructor iterator'(...)
+      if (f.first.find("vector constructor iterator'(") != std::string::npos)
+        gum_interceptor_attach(interceptor, f.second, vectors, nullptr);
+#endif
   }
   gum_interceptor_end_transaction(interceptor);
   return failures;
+}
+
+/** Whether `t`, or what it jumps to, is one of the constructor's variants. */
+bool reaches_ctor(gpointer t, void* const* ctors, std::size_t n) {
+  for (int step = 0; step < 4 && t; ++step) {
+    for (std::size_t v = 0; v < n; ++v)
+      if (ctors[v] && t == ctors[v]) return true;
+    t = through_stub(t);
+  }
+  return false;
 }
 
 int made_by_new(const void* self, void* const* ctors, std::size_t n) {
@@ -352,19 +402,24 @@ int made_by_new(const void* self, void* const* ctors, std::size_t n) {
     const auto* start = static_cast<const unsigned char*>(a.ptr);
     bool in = a.kind == kNewArray ? p >= start && p < start + a.size : a.ptr == self && !a.used;
     if (!in) continue;
-    if (a.sp != sp) return 0;  // rule 2: else it's a member or a base of what was allocated
+    if (a.sp != sp) {
+#if defined(_MSC_VER)
+      // Rules 2 and 3 for an element MSVC's vector constructor iterator
+      // constructs: the iterator was called from the frame that called the
+      // operator new[], over these elements, with this constructor.
+      if (a.kind == kNewArray)
+        for (int d = vector_depth < 16 ? vector_depth : 16; d-- > 0;) {
+          const VectorCtor& v = vector_ctors[d];
+          if (v.sp == a.sp && p >= v.start && p < v.start + v.size && reaches_ctor(v.ctor, ctors, n)) return kNewArray;
+        }
+#endif
+      return 0;  // rule 2: else it's a member or a base of what was allocated
+    }
     // Rule 3: the caller calls the constructor itself, not a function that
     // reached it by a tail call.
-    gpointer t = call_target(gum_invocation_context_get_return_address(ic));
-    for (int step = 0; step < 4 && t; ++step) {
-      for (std::size_t v = 0; v < n; ++v)
-        if (ctors[v] && t == ctors[v]) {
-          if (a.kind == kNew) a.used = true;
-          return a.kind;
-        }
-      t = through_stub(t);
-    }
-    return 0;
+    if (!reaches_ctor(call_target(gum_invocation_context_get_return_address(ic)), ctors, n)) return 0;
+    if (a.kind == kNew) a.used = true;
+    return a.kind;
   }
   return 0;
 }

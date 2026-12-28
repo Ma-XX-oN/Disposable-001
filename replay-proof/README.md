@@ -1,4 +1,4 @@
-# Replay proof: the current design, stages 1, 2, 3a, 3b, 3c and 3d
+# Replay proof: the current design, stages 1, 2, 3a, 3b, 3c, 3d and 3e
 
 A throwaway experiment for RepoWorkflow's
 [REPLAY.md](https://github.com/Ma-XX-oN/RepoWorkflow/blob/fix-csv-ticket-state/REPLAY.md):
@@ -150,6 +150,18 @@ Stage 3d, part 4, follows three decisions of 2026-12-28:
   ERROR (case 61). A value a `compare` or `epsilon` checks still binds the
   run's own value, which may differ from the recorded one.
 
+Stage 3e adds the rest of `new[]` to the Shop (C++, cases 92 to 94):
+
+- `new Tagged[2]{...}`, whose element type has a destructor of its own, so
+  the allocation keeps a count before the elements;
+- `new Plain[2]`, each element made by its default constructor: GCC and
+  Clang call it from the code under test, MSVC from its runtime's vector
+  constructor iterator, given the elements and the constructor. Replay
+  listens to the iterators too, and takes an element their call constructs
+  for a `new[]`'s when the iterator was called from the frame that called the
+  `operator new[]`;
+- a class's own `operator new[]`, and an aligned one (`new Wide[2]{...}`).
+
 MinGW: every case builds and runs with MSYS2's MinGW-w64 GCC and Clang, in
 CI (a `windows-latest` job each) and locally. Put `C:\msys64\mingw64\bin`
 (GCC) or `C:\msys64\clang64\bin` (Clang) first on `PATH`, set
@@ -158,7 +170,8 @@ CI (a `windows-latest` job each) and locally. Put `C:\msys64\mingw64\bin`
 frida-gum).
 
 - Function names come from the executable's own COFF symbol table, which
-  GNU ld and lld both keep, with their Itanium names, parameters and all.
+  GNU ld keeps, and lld when it writes no PDB, with their Itanium names,
+  parameters and all.
   DbgHelp doesn't read it, and finds GCC's functions only through CodeView,
   which GCC 15 and 16 can't write for code using an enum with no
   enumerators, such as an aligned `new`'s `std::align_val_t`.
@@ -173,8 +186,9 @@ frida-gum).
   from a member function too, and that pointer comes in `rcx`, before
   `this` (MSVC: always, for a member function, with `this` first); by-value
   arguments follow the Itanium rules, as on Linux; the global `operator new`
-  is the C++ runtime DLL's export; and the C runtime's `longjmp` unwinds, as
-  MSVC's does, so the signal zeroes the jump buffer's `Frame` there too.
+  is the C++ runtime DLL's export; and the C runtime's `longjmp` runs no
+  destructors, whether or not the jump buffer's `Frame` is zeroed, which the
+  signal does there too.
 
 Each case lays one code state (`<lang>/stages/<state>/`) over the code under
 test (`<lang>/src/`) in a fresh working copy and runs one recording in one
@@ -274,7 +288,7 @@ view:
 | 90 | written | chooser-value | surface / implementation | PASS: a callable built from its type, a free function at the top level |
 | 91 | written | chooser-bad-function | surface | ERROR `invalid_recording`: a function value naming no such function (C++: parameters that differ from the type's) |
 | 92 | written | shop | surface | C++ only: PASS |
-| 93 | written | shop | implementation | C++ only: PASS, every call real: every kind of `new` and a plain construction named as recorded |
+| 93 | written | shop | implementation | C++ only: PASS, every call real: every kind of `new` and `new[]` and a plain construction named as recorded |
 | 94 | shop-deps-skeleton | shop | implementation | C++ only: PASS, the dependencies' calls played back; the Conn from `make_conn`, freed by its own deleter |
 | 95 | shop-deps-skeleton | shop | surface | C++ only: FAIL `not_implemented`, interaction 3 |
 | 96 | written | shop-wrong-new | implementation | C++ only: FAIL `call_mismatch`, interaction 3, call 1: a `new[]` where the recording says `new` |

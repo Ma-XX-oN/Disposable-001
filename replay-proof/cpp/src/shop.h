@@ -1,5 +1,6 @@
 // Shop: an API under test that makes Parts in every kind of `new` (stage
-// 3d-2), and gets a Conn with a custom deleter from a Pool2.
+// 3d-2) and `new[]` (stage 3e), and gets a Conn with a custom deleter from a
+// Pool2.
 
 #pragma once
 
@@ -23,9 +24,38 @@ struct Pooled {
   int v;
 };
 
-/** An over-aligned part: an aligned `new`. */
+/** An over-aligned part: an aligned `new`, and an aligned `new[]`. */
 struct alignas(64) Wide {
   explicit Wide(int v);
+  int v;
+};
+
+/** A part with a destructor of its own, so a `new[]` of it keeps a count before the elements. */
+struct Tagged {
+  explicit Tagged(int v);
+  ~Tagged();
+  /** @return The value it was made with. */
+  int value() const;
+  int v;
+};
+
+/**
+ * A part made by its default constructor, as each element of a `new
+ * Plain[2]` is: with MSVC, from its runtime's vector constructor iterator.
+ */
+struct Plain {
+  Plain();
+  ~Plain();
+  /** @return 12. */
+  int value() const;
+  int v;
+};
+
+/** A part with its own operator new[] and delete[]: a class-specific `new[]`. */
+struct Pooled2 {
+  explicit Pooled2(int v);
+  static void* operator new[](std::size_t n);
+  static void operator delete[](void* p);
   int v;
 };
 
@@ -76,6 +106,14 @@ class Shop {
   int local() const;
   /** @return 100 times the Conns its deleter freed, plus the name's length. */
   int connect() const;
+  /** @return The sum of the values of two Tagged made by one `new[]`, which keeps a count before them. */
+  int cookied() const;
+  /** @return The sum of the values of two Plain made by `new Plain[2]`, each by its default constructor. */
+  int defaulted() const;
+  /** @return The sum of the values of two Pooled2 made by their own operator new[]. */
+  int own_array() const;
+  /** @return The sum of the values of two Wide made by an aligned `new[]`. */
+  int wide_array() const;
 
  private:
   const Pool2& pool_;

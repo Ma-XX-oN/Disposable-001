@@ -27,6 +27,9 @@ jobs:
              packages: mingw-w64-x86_64}
           - {os: windows-latest, lang: mingw, cxx: clang++, msystem: CLANG64, bin: /c/msys64/clang64/bin,
              packages: mingw-w64-clang-x86_64}
+          # Windows on arm64: MSVC's arm64 tools and frida-gum's arm64 devkit.
+          - {os: windows-11-arm, lang: python, cxx: '', arch: arm64}
+          - {os: windows-11-arm, lang: cpp, cxx: '', arch: arm64}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -36,6 +39,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
+          architecture: ${{ matrix.arch }}  # empty: the runner's own
       - uses: msys2/setup-msys2@v2
         if: matrix.lang == 'mingw'
         with:
@@ -46,6 +50,11 @@ jobs:
             ${{ matrix.packages }}-toolchain
             ${{ matrix.packages }}-cmake
             ${{ matrix.packages }}-ninja
+      - name: Probe MSVC's arm64 ABI
+        if: matrix.arch == 'arm64' && matrix.lang == 'cpp'
+        continue-on-error: true
+        shell: bash
+        run: python replay-proof/probes/msvc-arm64/probe.py arm64
       - name: Run the proof's cases
         shell: bash
         run: |

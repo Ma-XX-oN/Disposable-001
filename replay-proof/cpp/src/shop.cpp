@@ -15,6 +15,24 @@ void Pooled::operator delete(void* p) { ::operator delete(p); }
 
 Wide::Wide(int value) : v(value) {}
 
+Tagged::Tagged(int value) : v(value) {}
+
+Tagged::~Tagged() { v = -1; }
+
+int Tagged::value() const { return v; }
+
+Plain::Plain() : v(12) {}
+
+Plain::~Plain() { v = -1; }
+
+int Plain::value() const { return v; }
+
+Pooled2::Pooled2(int value) : v(value) {}
+
+void* Pooled2::operator new[](std::size_t n) { return ::operator new[](n); }
+
+void Pooled2::operator delete[](void* p) { ::operator delete[](p); }
+
 Conn::Conn(std::string name) : name_(std::move(name)) {}
 
 const std::string& Conn::name() const { return name_; }
@@ -84,4 +102,32 @@ int Shop::connect() const {
     length = static_cast<int>(c->name().size());
   }
   return (ConnDeleter::deleted - before) * 100 + length;
+}
+
+int Shop::cookied() const {
+  Tagged* a = new Tagged[2]{Tagged(8), Tagged(9)};
+  int r = a[0].value() + a[1].value();
+  delete[] a;
+  return r;
+}
+
+int Shop::defaulted() const {
+  Plain* a = new Plain[2];
+  int r = a[0].value() + a[1].value();
+  delete[] a;
+  return r;
+}
+
+int Shop::own_array() const {
+  Pooled2* a = new Pooled2[2]{Pooled2(13), Pooled2(14)};
+  int r = a[0].v + a[1].v;
+  delete[] a;
+  return r;
+}
+
+int Shop::wide_array() const {
+  Wide* a = new Wide[2]{Wide(15), Wide(16)};
+  int r = a[0].v + a[1].v;
+  delete[] a;
+  return r;
 }
