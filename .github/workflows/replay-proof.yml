@@ -21,6 +21,12 @@ jobs:
           - {os: macos-15, lang: all, cxx: clang++ g++-14}
           - {os: windows-latest, lang: python, cxx: ''}
           - {os: windows-latest, lang: cpp, cxx: ''}
+          # MinGW from MSYS2, GCC and Clang, a job each; build.py builds
+          # frida-gum's DLL for it with the runner's MSVC.
+          - {os: windows-latest, lang: mingw, cxx: g++, msystem: MINGW64, bin: /c/msys64/mingw64/bin,
+             packages: mingw-w64-x86_64}
+          - {os: windows-latest, lang: mingw, cxx: clang++, msystem: CLANG64, bin: /c/msys64/clang64/bin,
+             packages: mingw-w64-clang-x86_64}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -30,9 +36,25 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
+      - uses: msys2/setup-msys2@v2
+        if: matrix.lang == 'mingw'
+        with:
+          msystem: ${{ matrix.msystem }}
+          release: false  # the runner's own C:\msys64
+          update: true
+          install: >-
+            ${{ matrix.packages }}-toolchain
+            ${{ matrix.packages }}-cmake
+            ${{ matrix.packages }}-ninja
       - name: Run the proof's cases
         shell: bash
         run: |
+          if [ "${{ matrix.lang }}" = mingw ]; then
+            py=$(command -v python)  # setup-python's, before MSYS2's directory comes first
+            export PATH="${{ matrix.bin }}:$PATH" CMAKE_GENERATOR=Ninja CXX=${{ matrix.cxx }}
+            "$py" replay-proof/run_cases.py cpp
+            exit
+          fi
           if [ "${{ matrix.lang }}" != all ]; then
             if [ -n "${{ matrix.cxx }}" ]; then export CXX=${{ matrix.cxx }}; fi
             python replay-proof/run_cases.py ${{ matrix.lang }}

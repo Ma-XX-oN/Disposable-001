@@ -150,11 +150,12 @@ Stage 3d, part 4, follows three decisions of 2026-12-28:
   ERROR (case 61). A value a `compare` or `epsilon` checks still binds the
   run's own value, which may differ from the recorded one.
 
-MinGW, locally and not in CI: every case builds and runs with MSYS2's
-MinGW-w64 GCC and Clang. Put `C:\msys64\mingw64\bin` (GCC) or
-`C:\msys64\clang64\bin` (Clang) first on `PATH`, set `CMAKE_GENERATOR=Ninja`
-and `CXX=g++` or `CXX=clang++`, and run `python run_cases.py cpp` (or
-`--view surface` for the view without frida-gum).
+MinGW: every case builds and runs with MSYS2's MinGW-w64 GCC and Clang, in
+CI (a `windows-latest` job each) and locally. Put `C:\msys64\mingw64\bin`
+(GCC) or `C:\msys64\clang64\bin` (Clang) first on `PATH`, set
+`CMAKE_GENERATOR=Ninja` and `CXX=g++` or `CXX=clang++`, and run
+`python run_cases.py cpp` (or `--view surface` for the view without
+frida-gum).
 
 - Function names come from the executable's own COFF symbol table, which
   GNU ld and lld both keep: DbgHelp finds GCC's functions only through
