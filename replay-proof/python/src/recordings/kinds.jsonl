@@ -18,3 +18,4 @@
 {"obj": {"get": "k"}, "fn": "kinds.Kinds.triple", "pargs": [{"get": "five"}], "result": [{"get": "five"}, 5, 5], "description": "a value's name inside a value Replay checks"}
 {"obj": {"get": "k"}, "fn": "kinds.Kinds.tag", "pargs": [{"type": "kinds.Name", "value": "long"}], "result": {"set": "n"}}
 {"obj": {"get": "k"}, "fn": "kinds.Kinds.longest", "pargs": [[{"get": "n"}, {"type": "kinds.Name", "value": "a"}]], "result": {"get": "n"}, "description": "an object's name inside a value: the object itself comes back"}
+{"obj": {"get": "k"}, "fn": "kinds.Kinds.double", "pargs": [{"set": "v", "value": {"value": [0.3], "compare": {"fn": "kinds.close_lists", "pargs": [{"actual": true}, {"value": true}], "result": true}}, "expected": [0.6], "compare": {"fn": "kinds.close_lists", "pargs": [{"actual": true}, {"expected": true}], "result": true}, "description": "the way in compared by a compare of its own, the way out by the form's"}]}

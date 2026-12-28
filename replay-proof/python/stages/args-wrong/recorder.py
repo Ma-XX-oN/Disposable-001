@@ -44,3 +44,12 @@ class Recorder:
       return self.kinds.check(12)
     except Overflow as e:
       return -e.code
+
+  def small(self):
+    return self.kinds.small()
+
+  def doubled(self):
+    """[0.1 + 0.2] after Kinds.double has doubled it: about [0.6]."""
+    values = [0.1 + 0.2]
+    self.kinds.double(values)
+    return values

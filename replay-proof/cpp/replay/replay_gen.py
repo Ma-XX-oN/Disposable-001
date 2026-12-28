@@ -369,7 +369,8 @@ def value_entry(path, t, form, make, check, epsilon=None):
     condition = compare_check(form, 'a0', 'e0', p, 0)
     eq = (f'+[](const void* a) -> bool {{ const {p}& a0 = *static_cast<const {p}*>(a); '
           f'const {p} e0 = {made}; return {condition}; }}')
-    self_check = f'+[]() -> bool {{ const {p} a0 = {made}; const {p} e0 = {made}; return {condition}; }}'
+    if make:  # checked and made: a value in calls, which playback returns after this check of its own
+      self_check = f'+[]() -> bool {{ const {p} a0 = {made}; const {p} e0 = {made}; return {condition}; }}'
   elif epsilon is not None:
     eq = (f'+[](const void* a) -> bool {{ return replay::within(*static_cast<const {p}*>(a), {expr}, '
           f'{number(epsilon)}); }}')

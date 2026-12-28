@@ -33,6 +33,17 @@ const char* replace_text(GumReplaceReturn r) {
   }
 }
 
+#ifndef _WIN32
+/**
+ * Whether a symbol is defined in the module that lists it. A Mach-O
+ * executable's symbol table also lists what it imports, such as the C++
+ * runtime's operator new, at address 0.
+ */
+bool defined_here(const GumSymbolDetails* d) {
+  return d->address != 0 && d->type != GUM_SYMBOL_UNDEFINED && d->type != GUM_SYMBOL_PREBOUND_UNDEFINED;
+}
+#endif
+
 /** Addresses of the executable's functions with this identifier. */
 std::vector<void*> functions_named(const std::string& id) {
   std::vector<void*> found;
@@ -48,7 +59,7 @@ std::vector<void*> functions_named(const std::string& id) {
       gum_process_get_main_module(),
       [](const GumSymbolDetails* d, gpointer data) -> gboolean {
         auto* s = static_cast<Search*>(data);
-        if (d->name && identifier_of(d->name) == *s->id) {
+        if (d->name && defined_here(d) && identifier_of(d->name) == *s->id) {
           void* a = GSIZE_TO_POINTER(d->address);
           bool seen = false;
           for (void* f : *s->found) seen = seen || f == a;
@@ -251,10 +262,10 @@ std::vector<NewFunction> operator_news() {
         return TRUE;
       },
       &search);
-  gum_module_enumerate_symbols(  // classes' own, in the executable
+  gum_module_enumerate_symbols(  // classes' own, and global ones the executable defines itself
       gum_process_get_main_module(),
       [](const GumSymbolDetails* d, gpointer data) -> gboolean {
-        if (d->name)
+        if (d->name && defined_here(d))
           if (int kind = new_kind_named(identifier_of(d->name)))
             (*static_cast<Search*>(data)->found)(GSIZE_TO_POINTER(d->address), kind);
         return TRUE;

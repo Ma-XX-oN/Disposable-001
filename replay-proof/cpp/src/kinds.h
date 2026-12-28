@@ -99,4 +99,6 @@ class Kinds {
   Meters longest(const std::vector<Meters>& lengths) const;
   /** @return Whether x is 1.0000000000000000001, which a long double holds and a double doesn't. */
   bool precise(long double x) const;
+  /** Moves p past its first two characters: "abc" becomes "c". */
+  void advance(const char*& p) const;
 };

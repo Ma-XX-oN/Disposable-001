@@ -3,6 +3,7 @@
 Kinds: values of types the code defines, the API below the Recorder (stage 3c)."""
 
 import enum
+import math
 
 
 class Color(enum.Enum):
@@ -99,7 +100,16 @@ class Kinds:
     """The Name in names with the longest text: that object itself, not a copy."""
     return max(names, key=lambda n: len(n.text))
 
+  def double(self, values):
+    """Doubles each number in values, in place."""
+    values[:] = [2 * v for v in values]
+
 
 def within_limit(value):
   """A comparator a recording can name in a `compare`: whether value is under 10."""
   return value < 10
+
+
+def close_lists(a, b):
+  """A comparator for lists of numbers: of one length, each pair close by math.isclose."""
+  return len(a) == len(b) and all(math.isclose(x, y) for x, y in zip(a, b))

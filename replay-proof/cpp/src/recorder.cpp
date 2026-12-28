@@ -62,3 +62,12 @@ int Recorder::guarded() const {
     return -o.code;
   }
 }
+
+int Recorder::small() const { return kinds_.small(); }
+
+std::string Recorder::advanced() const {
+  char text[] = "abc";  // its own copy, at an address no recording knows
+  const char* p = text;
+  kinds_.advance(p);
+  return p;
+}

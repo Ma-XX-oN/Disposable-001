@@ -68,8 +68,9 @@ Stage 3c covers a Recorder on Kinds, and changes how every recording works:
   C strings by `std::strcmp` and characters with no NUL after them by
   `std::memcmp` (C++), numbers by `math.isclose` (Python); a bound with an
   operator, a range as a list of calls, an in/out parameter's value coming
-  out against its value going in, and a comparator of the code's own; every
-  value with a `compare` checked against it before the first record;
+  out against its value going in, and a comparator of the code's own; a
+  played-back value checked against its own `compare` before the code under
+  test gets it (since stage 3d, part 4);
 - `symbol`: a constant named as the code names it, an enumerator in both
   languages and `std::nullopt` in C++; `null` is only ever a null pointer;
 - Python's `{"type": T, "value": v}` as `T(v)` and `{"type": T, "pargs":
@@ -126,6 +127,20 @@ Stage 3d, part 3, adds to the Kinds contract (case 61):
 - C++: a number with a fraction where a `long double` goes, written as both
   a `double` and a `long double` literal so it keeps the digits a `double`
   can't hold.
+
+Stage 3d, part 4, follows two decisions of 2026-12-28:
+
+- the self-check at playback: a played-back value, a result or an out
+  parameter's `expected`, must pass its own `compare` before the code under
+  test gets it, or the recording is an ERROR (case 77, now on the Recorder,
+  so that its value is played back); nothing is checked before the first
+  record, so a comparator not written yet is met when it checks a real value
+  (case 79);
+- an in/out parameter's way in written as a form with a `compare` of its
+  own: a C string by `std::strcmp` in C++ (`Kinds::advance`), a list of
+  numbers by the code's own `close_lists` in Python (`Kinds.double`); in
+  `calls` the Recorder passes its own copy, which the way in's `compare`
+  accepts (cases 61 and 64 to 66) and rejects when it differs (case 98).
 
 Each case lays one code state (`<lang>/stages/<state>/`) over the code under
 test (`<lang>/src/`) in a fresh working copy and runs one recording in one
@@ -193,7 +208,7 @@ view:
 | 58 | written | depot | surface | PASS: copies and moves into by-value parameters at the top level, pointer results |
 | 59 | find-wrong | depot | surface | FAIL `result_mismatch`: an object where the recording says `null` |
 | 60 | new-plain | borrower | implementation | C++ only: FAIL `call_mismatch`, interaction 12: a plain construction where the recording says `new` |
-| 61 | written | kinds | surface | PASS: values of every kind made and checked, C strings, a bound, a range and an in/out parameter by `compare`, enumerators and `std::nullopt` by `symbol`, names inside values, a `long double` (C++) (Python: names through `import kinds`) |
+| 61 | written | kinds | surface | PASS: values of every kind made and checked, C strings, a bound, a range and an in/out parameter by `compare`, enumerators and `std::nullopt` by `symbol`, names inside values, a `long double` (C++), an in/out parameter's way in by a `compare` of its own (Python: names through `import kinds`) |
 | 62 | tag-wrong | kinds | surface | FAIL `result_mismatch`: C++ interaction 9, reported as `{"type": "rt::string_view"}`; Python interaction 2 |
 | 63 | counts-wrong | kinds | surface | C++ only: FAIL `result_mismatch`, interaction 15, the map reported as JSON |
 | 64 | written | recorder | surface | PASS |
@@ -209,9 +224,9 @@ view:
 | 74 | written | kinds-compare-wrong | surface | FAIL `result_mismatch`, interaction 2: a `compare` that fails (C++ `std::strcmp`, Python `math.isclose`) |
 | 75 | written | kinds-bad-symbol | surface | ERROR `invalid_recording`: a `symbol` that is an expression, not a name |
 | 76 | written | kinds-range-wrong | surface | FAIL `result_mismatch`, interaction 2, `compare: 2`: the second bound of a range fails |
-| 77 | written | kinds-self-conflict | surface | ERROR `invalid_recording`: the recording's own value fails its `compare` |
+| 77 | kinds-skeleton / written | kinds-self-conflict | implementation | ERROR `invalid_recording` / PASS: played back, the recording's own value fails its `compare`; called for real, the `compare` checks the real value |
 | 78 | written | kinds-comparator | surface | PASS: a comparator of the code's own |
-| 79 | comparator-skeleton | kinds-comparator | surface | FAIL `not_implemented`, no interaction, `actual.fn` the comparator: it can't be played back |
+| 79 | comparator-skeleton | kinds-comparator | surface | FAIL `not_implemented`, interaction 2, `actual.fn` the comparator: it can't be played back |
 | 80 | written | geo | surface | PASS: by-value results bound and called on, an abstract result, by-value arguments |
 | 81 | written | plan | surface | PASS |
 | 82 | written | plan | implementation | PASS, every call real: a Vec3 bound at first use on arm64; no argument copied or destroyed beyond an unhooked call (C++) |
@@ -230,5 +245,6 @@ view:
 | 95 | shop-deps-skeleton | shop | surface | C++ only: FAIL `not_implemented`, interaction 3 |
 | 96 | written | shop-wrong-new | implementation | C++ only: FAIL `call_mismatch`, interaction 3, call 1: a `new[]` where the recording says `new` |
 | 97 | shop-deps-skeleton | shop-no-from | implementation | C++ only: ERROR `invalid_recording`: a deleter of its own played back with no `from` |
+| 98 | inout-wrong | recorder | implementation | FAIL `argument_mismatch`: C++ interaction 28, Python 13, call 1: an in/out parameter's way in fails its own `compare` |
 
 Run one language: `python run_cases.py <python|cpp>`.

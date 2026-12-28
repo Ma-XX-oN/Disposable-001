@@ -77,4 +77,6 @@ Meters Kinds::longest(const std::vector<Meters>& lengths) const {
 
 bool Kinds::precise(long double x) const { return x == 1.0000000000000000001L; }
 
+void Kinds::advance(const char*& p) const { p += 2; }
+
 bool within_limit(int value) { return value < 10; }

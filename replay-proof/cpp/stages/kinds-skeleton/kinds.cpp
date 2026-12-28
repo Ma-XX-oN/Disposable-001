@@ -60,4 +60,6 @@ Meters Kinds::longest(const std::vector<Meters>&) const { replay_not_implemented
 
 bool Kinds::precise(long double) const { replay_not_implemented(); }
 
+void Kinds::advance(const char*&) const { replay_not_implemented(); }
+
 bool within_limit(int value) { return value < 10; }  // not part of Kinds: written

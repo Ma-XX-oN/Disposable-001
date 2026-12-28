@@ -1,6 +1,7 @@
 """Kinds as RWF-API: define leaves it: the constructors written, the rest not yet."""
 
 import enum
+import math
 
 import replay
 
@@ -83,7 +84,15 @@ class Kinds:
   def longest(self, names):
     raise replay.NotImplemented
 
+  def double(self, values):
+    raise replay.NotImplemented
+
 
 def within_limit(value):
   """Not part of Kinds: written."""
   return value < 10
+
+
+def close_lists(a, b):
+  """Not part of Kinds: written."""
+  return len(a) == len(b) and all(math.isclose(x, y) for x, y in zip(a, b))

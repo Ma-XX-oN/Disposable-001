@@ -387,8 +387,8 @@ class Engine:
     if 'epsilon' in form:
       return (isinstance(actual, (int, float)) and not isinstance(actual, bool)
               and abs(actual - form[key]) <= form['epsilon'])
-    if cls is None:  # an in/out parameter's value going in, beside a compare of its expected: equality
-      return self.plain_matches(form[key], actual)
+    if cls is None:  # an in/out parameter's value going in, beside a compare of its expected: equality,
+      return self.matches(form[key], actual)  # or the compare of its own, when `value` is written with one
     if key not in form and 'pargs' not in form:
       return True
     want = self.build_value(form, key)
@@ -442,17 +442,15 @@ class Engine:
         return False
     return True
 
-  def self_checks(self):
-    """Before the first record: every value with a `compare` must pass it itself (REPLAY.md "Values")."""
-    for number, rec in enumerate(self.records, 2):
-      for form in dicts(rec):
-        if 'compare' not in form or not any(k in form for k in ('expected', 'value')):
-          continue
-        key = 'expected' if 'expected' in form else 'value'
-        if not self.compare_matches(form, self.build_value(form, key), key):
-          where = '' if self.compare_index is None else f' (call {self.compare_index} of the list)'
-          raise RecordingError(f'recording line {number}: {json.dumps(form[key])} fails its own '
-                               f'compare{where}')
+  def self_check(self, form, value, call):
+    """Before a played-back value goes to the code under test: it must pass its form's own `compare`, or the
+    recording contradicts itself (REPLAY.md "Values"). A real value is checked by the `compare` itself."""
+    if not isinstance(form, dict) or 'compare' not in form or 'expected' not in form:
+      return
+    if not self.compare_matches(form, value, 'expected'):
+      where = '' if self.compare_index is None else f' (call {self.compare_index} of the list)'
+      raise RecordingError(f'recording line {self.top + 2}, call {call}: {json.dumps(form["expected"])} fails '
+                           f'its own compare{where}')
 
   def result_matches(self, form, actual):
     """Whether a compare call's result matches its `result`: a value, or a compare of its own."""
@@ -575,7 +573,7 @@ class Engine:
         return True
       if any(k in form for k in QUALIFIERS):
         return self.typed_matches(form, actual, 'value')
-      return self.plain_matches(form['value'], actual)
+      return self.matches(form['value'], actual)  # a form of its own, such as one with a compare
     if is_typed(form):
       return self.typed_matches(form, actual, 'value')
     return self.plain_matches(form, actual)
@@ -607,11 +605,12 @@ class Engine:
                     {'parameter': k + 1, 'value': jsonable(args[k])})
         self.names[form['set']] = args[k]
 
-  def write_outs(self, rec, args):
+  def write_outs(self, rec, args, call):
     """After a played-back call: each out or in/out parameter's `expected` written into what was passed."""
     for k, form in enumerate(rec.get('pargs', [])):
       if isinstance(form, dict) and 'set' in form and 'expected' in form:
         target, value = args[k], self.build_value(form, 'expected')
+        self.self_check(form, value, call)
         if isinstance(target, list):
           target[:] = value
         elif isinstance(target, (dict, set)):
@@ -698,10 +697,13 @@ class Engine:
     if isinstance(form, dict) and 'get' in form:
       return self.get(form['get'])
     if is_typed(form):
-      return self.build_value(form, 'expected')
+      value = self.build_value(form, 'expected')
+      self.self_check(form, value, call)
+      return value
     if isinstance(form, dict) and ('set' in form or 'copy' in form):
       if 'expected' in form:
         value = self.build_value(form, 'expected')
+        self.self_check(form, value, call)
       else:
         cls = self.class_named(form['type']) if 'type' in form else self.return_class(original)
         if cls is None:
@@ -795,7 +797,7 @@ class Engine:
       self.verified += 1
       if 'exception' in exp:
         raise self.played_back_exception(exp) from None
-      self.write_outs(exp, args)
+      self.write_outs(exp, args, label)
       value = self.played_back_value(exp.get('result', MISSING), original, label)
       if index == self.result_call:
         self.result_value = value
@@ -915,10 +917,8 @@ class Engine:
     self.top = None
 
   def run(self):
-    """Check the recording's compares against its own values, then run every top-level record, stopping at
-    the first failure."""
+    """Run every top-level record, stopping at the first failure."""
     try:
-      self.self_checks()
       for index, rec in enumerate(self.records):
         self.run_record(index, rec)
     except Stop:

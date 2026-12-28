@@ -39,6 +39,10 @@ class Recorder {
   std::vector<int> grown() const;
   /** @return Kinds::check(12), or minus the code of the Overflow it throws. */
   int guarded() const;
+  /** @return Kinds::small(), a value its recording may check against a bound. */
+  int small() const;
+  /** @return What is left of "abc", in a buffer of its own, after Kinds::advance. */
+  std::string advanced() const;
 
  private:
   const Kinds& kinds_;

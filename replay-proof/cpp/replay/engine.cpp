@@ -269,19 +269,17 @@ bool value_equals(const std::string& path, const void* addr) {
 }
 
 /**
- * Before the first record: every value with a `compare` must pass it itself,
- * since a played-back call returns that value (REPLAY.md "Values").
+ * Before a played-back value goes to the code under test: it must pass its
+ * form's own `compare`, or the recording contradicts itself (REPLAY.md
+ * "Values"). A real value is checked by the `compare` itself.
  */
-void self_checks() {
+void self_check(const ValueEntry& e) {
+  if (!e.self) return;
   State& s = st();
-  for (const auto& kv : s.values) {
-    const ValueEntry& e = *kv.second;
-    if (!e.self) continue;
-    if (!own_comparison([&] { return e.self(); })) {
-      std::string message = e.path + ": the recording's own value fails its compare";
-      if (s.compare >= 0) message += " (call " + std::to_string(s.compare) + " of the list)";
-      fail_error("invalid_recording", message);
-    }
+  if (!own_comparison([&] { return e.self(); })) {
+    std::string message = e.path + ": the recording's own value fails its compare";
+    if (s.compare >= 0) message += " (call " + std::to_string(s.compare) + " of the list)";
+    fail_error("invalid_recording", message);
   }
 }
 
@@ -936,7 +934,9 @@ const ValueEntry* played_value(const CallState& call) {
   const Json& exp = *s.expected[static_cast<size_t>(call.index)];
   const Json& form = exp["result"];
   if (!(value_form(form) || set_with_value(form))) return nullptr;
-  return value_at(path_of(s.top, call.index) + ".res");
+  const ValueEntry* e = value_at(path_of(s.top, call.index) + ".res");
+  self_check(*e);
+  return e;
 }
 
 bool played_binds(const CallState& call) {
@@ -991,7 +991,9 @@ void out_real(const CallState& call, std::size_t index, const View& actual) {
 const ValueEntry* out_played(const CallState& call, std::size_t index) {
   const Json& form = *out_form(call, index);
   if (!form.has("expected")) return nullptr;
-  return value_at(at(path_of(st().top, call.index), ".o", index));
+  const ValueEntry* e = value_at(at(path_of(st().top, call.index), ".o", index));
+  self_check(*e);
+  return e;
 }
 
 void out_bind(const CallState& call, std::size_t index, const void* value, Copier copy) {
@@ -1078,7 +1080,6 @@ Replay::Replay(std::function<void()> setup, std::function<void()> teardown, cons
   }
   s.in_init = false;
   s.teardown = std::move(teardown);
-  self_checks();
   for (size_t k = 0; k < s.records.size(); ++k) run_record(static_cast<int>(k));
   std::string teardown_error = run_teardown();
   if (!teardown_error.empty()) fail_error("teardown_failed", teardown_error);
