@@ -74,6 +74,15 @@ class Kinds:
   def grow(self, values):
     raise replay.NotImplemented
 
+  def total(self, values):
+    raise replay.NotImplemented
+
+  def triple(self, value):
+    raise replay.NotImplemented
+
+  def longest(self, names):
+    raise replay.NotImplemented
+
 
 def within_limit(value):
   """Not part of Kinds: written."""

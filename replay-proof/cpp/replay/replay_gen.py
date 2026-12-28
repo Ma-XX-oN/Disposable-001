@@ -190,6 +190,8 @@ def render(form, t=None):
   if form is None:
     return 'nullptr'
   if isinstance(form, Num):
+    if t and any(c in form for c in '.eE'):  # a double, or a long double where one goes
+      return f'replay::real<{t}>({form}, {form}L)'
     return number(form)
   if isinstance(form, str):
     lit = c_string(form)
@@ -199,6 +201,8 @@ def render(form, t=None):
     return '{' + ', '.join(render(e, elem) for e in form) + '}'
   if not isinstance(form, dict):
     raise Invalid(f'{form!r} is not a value')
+  if set(form) == {'get'} and isinstance(form['get'], str):  # a name inside a value: looked up at run time
+    return f'replay::bound<{t}>("{form["get"]}")' if t else f'replay::bound_any("{form["get"]}")'
   if any(k in form for k in FORM_KEYS):
     raise Invalid(f'{json.dumps(form)} is not a value the generated code can make')
   if 'symbol' in form:

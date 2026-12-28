@@ -302,9 +302,10 @@ PY_STAGE3B = [
 # Stage 3c: values made as the program would make them, named through the
 # recording's imports: a type of the code's own, `type` with `value` or
 # `pargs`, an exception of any type, `description`, `symbol` and `compare`
-# (operators, lists, in/out parameters, the self-check, a comparator).
+# (operators, lists, in/out parameters, the self-check, a comparator); and,
+# since stage 3d, names inside values and a long double's own digits.
 CPP_STAGE3C = [
-  ('61 Kinds contract', 'written', 'kinds', 'surface', {'status': 'PASS', 'verified': 31}, True),
+  ('61 Kinds contract', 'written', 'kinds', 'surface', {'status': 'PASS', 'verified': 37}, True),
   ('62 Kinds contract, tag returns another string', 'tag-wrong', 'kinds', 'surface',
    {'status': 'FAIL', 'reason': 'result_mismatch', 'interaction': 9, 'actual.result.type': 'rt::string_view'},
    False),
@@ -345,7 +346,7 @@ CPP_STAGE3C = [
 
 PY_STAGE3C = [
   ('61 Kinds contract, names through an import of the module', 'written', 'kinds', 'surface',
-   {'status': 'PASS', 'verified': 14}, True),
+   {'status': 'PASS', 'verified': 19}, True),
   ('62 Kinds contract, tag changes the text', 'tag-wrong', 'kinds', 'surface',
    {'status': 'FAIL', 'reason': 'result_mismatch', 'interaction': 2}, False),
   ('64 Recorder surface', 'written', 'recorder', 'surface', {'status': 'PASS', 'verified': 11}, True),

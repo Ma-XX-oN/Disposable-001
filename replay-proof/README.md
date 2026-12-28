@@ -115,6 +115,18 @@ Stage 3d, part 2, covers a Shop (C++):
   function its `from` names, which Replay calls for real, so the deleter
   frees what it expects; without `from`, an ERROR.
 
+Stage 3d, part 3, adds to the Kinds contract (case 61):
+
+- a name bound during the run, inside a value: `[{"get": "five"}, 1, 2]`
+  passed as an argument, `[{"get": "five"}, 5, 5]` checked as a result, and
+  an object's name in an array argument; in C++ the generated code calls
+  `replay::bound<T>("five")` when it makes the value, which copies what the
+  name is bound to at that point of the run, as the program would copy it
+  into a braced list;
+- C++: a number with a fraction where a `long double` goes, written as both
+  a `double` and a `long double` literal so it keeps the digits a `double`
+  can't hold.
+
 Each case lays one code state (`<lang>/stages/<state>/`) over the code under
 test (`<lang>/src/`) in a fresh working copy and runs one recording in one
 view:
@@ -181,7 +193,7 @@ view:
 | 58 | written | depot | surface | PASS: copies and moves into by-value parameters at the top level, pointer results |
 | 59 | find-wrong | depot | surface | FAIL `result_mismatch`: an object where the recording says `null` |
 | 60 | new-plain | borrower | implementation | C++ only: FAIL `call_mismatch`, interaction 12: a plain construction where the recording says `new` |
-| 61 | written | kinds | surface | PASS: values of every kind made and checked, C strings, a bound, a range and an in/out parameter by `compare`, enumerators and `std::nullopt` by `symbol` (Python: names through `import kinds`) |
+| 61 | written | kinds | surface | PASS: values of every kind made and checked, C strings, a bound, a range and an in/out parameter by `compare`, enumerators and `std::nullopt` by `symbol`, names inside values, a `long double` (C++) (Python: names through `import kinds`) |
 | 62 | tag-wrong | kinds | surface | FAIL `result_mismatch`: C++ interaction 9, reported as `{"type": "rt::string_view"}`; Python interaction 2 |
 | 63 | counts-wrong | kinds | surface | C++ only: FAIL `result_mismatch`, interaction 15, the map reported as JSON |
 | 64 | written | recorder | surface | PASS |

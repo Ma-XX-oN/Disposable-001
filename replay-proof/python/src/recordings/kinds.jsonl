@@ -13,3 +13,8 @@
 {"obj": {"get": "k"}, "fn": "kinds.Kinds.small", "result": {"expected": 4, "compare": {"fn": "<", "pargs": [{"actual": true}, 5], "result": true}, "description": "a bound: the real 3 is checked by <, and playback returns 4"}}
 {"obj": {"get": "k"}, "fn": "kinds.Kinds.small", "result": {"expected": 3, "compare": [{"fn": ">=", "pargs": [{"actual": true}, 1], "result": true}, {"fn": "<", "pargs": [{"actual": true}, 5], "result": true}], "description": "a range: both bounds checked"}}
 {"obj": {"get": "k"}, "fn": "kinds.Kinds.grow", "pargs": [{"set": "v", "value": [1, 2], "expected": [1, 2, 3], "compare": {"fn": ">", "pargs": [{"actual": true}, {"value": true}], "result": true}, "description": "the value coming out is checked against the value going in, which is checked by equality"}]}
+{"obj": {"get": "k"}, "fn": "kinds.Kinds.check", "pargs": [5], "result": {"set": "five", "expected": 5}}
+{"obj": {"get": "k"}, "fn": "kinds.Kinds.total", "pargs": [[{"get": "five"}, 1, 2]], "result": 8, "description": "a value's name inside a value Replay makes"}
+{"obj": {"get": "k"}, "fn": "kinds.Kinds.triple", "pargs": [{"get": "five"}], "result": [{"get": "five"}, 5, 5], "description": "a value's name inside a value Replay checks"}
+{"obj": {"get": "k"}, "fn": "kinds.Kinds.tag", "pargs": [{"type": "kinds.Name", "value": "long"}], "result": {"set": "n"}}
+{"obj": {"get": "k"}, "fn": "kinds.Kinds.longest", "pargs": [[{"get": "n"}, {"type": "kinds.Name", "value": "a"}]], "result": {"get": "n"}, "description": "an object's name inside a value: the object itself comes back"}

@@ -742,6 +742,21 @@ bool compare_failed(int index) {
   return false;
 }
 
+const void* bound_address(const char* name, const std::type_info& type) {
+  const Name& n = lookup(name);
+  if (n.object) {
+    if (!n.ptr) fail_error("invalid_recording", std::string(name) + " is used inside a value before its first use binds it");
+    return n.ptr;  // an object: its class isn't kept, so the code's own type is trusted
+  }
+  if (!n.value || !n.value->data)
+    fail_error("invalid_recording", std::string(name) + " is bound to a value Replay keeps no copy of, so it can't be "
+                                                       "used inside a value");
+  if (*n.value->type != type)
+    fail_error("invalid_recording", std::string(name) + " is a " + type_name(*n.value->type) + ", not a " +
+                                        type_name(type));
+  return n.value->data.get();
+}
+
 #ifdef REPLAY_INTERCEPT
 void save_gum(Env* e) { gum_interceptor_save(&e->gum_state); }
 void restore_gum(Env* e) { gum_interceptor_restore(&e->gum_state); }

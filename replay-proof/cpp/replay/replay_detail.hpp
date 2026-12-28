@@ -64,6 +64,50 @@ std::string type_name(const std::type_info& type);
 /** Notes that call `index` (1-based) of a `compare` list failed, for the report; returns false (engine.cpp). */
 bool compare_failed(int index);
 
+/**
+ * engine.cpp: where the object or value bound to `name` is, for a name
+ * inside a value the generated code makes; ERROR if it isn't bound, or is a
+ * value of a type other than `type`.
+ */
+const void* bound_address(const char* name, const std::type_info& type);
+
+/**
+ * A name inside a value, such as the {"get": "x"} in [{"get": "x"}, 3]: a
+ * copy of what it's bound to, made when the value is, at run time, as the
+ * program copies a named object into a braced list (REPLAY.md "Values").
+ */
+template <class T>
+std::remove_cv_t<std::remove_reference_t<T>> bound(const char* name) {
+  using U = std::remove_cv_t<std::remove_reference_t<T>>;
+  return *static_cast<const U*>(bound_address(name, typeid(U)));
+}
+
+/** A name inside a construction's arguments, whose parameter types the generated code doesn't know. */
+struct BoundAny {
+  const char* name;
+  template <class U>
+  operator U() const {
+    return bound<U>(name);
+  }
+};
+inline BoundAny bound_any(const char* name) { return {name}; }
+
+/**
+ * A number with a fraction, written both as a double and as a long double
+ * literal: the one a program would write where a T goes, so a long double
+ * keeps the digits a double can't hold.
+ */
+template <class T>
+constexpr auto real(double d, long double ld) {
+  if constexpr (std::is_same_v<std::remove_cv_t<std::remove_reference_t<T>>, long double>) {
+    (void)d;
+    return ld;
+  } else {
+    (void)ld;
+    return d;
+  }
+}
+
 /** While one exists, Replay itself is calling the code: hooks pass calls straight through. */
 class Internal {
  public:

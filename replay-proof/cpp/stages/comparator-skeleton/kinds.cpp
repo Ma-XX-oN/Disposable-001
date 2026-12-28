@@ -70,4 +70,13 @@ int Kinds::small() const { return 3; }
 
 void Kinds::grow(std::vector<int>& values) const { values.push_back(static_cast<int>(values.size()) + 1); }
 
+Meters Kinds::longest(const std::vector<Meters>& lengths) const {
+  Meters best = lengths[0];
+  for (const Meters& m : lengths)
+    if (m.value > best.value) best = m;
+  return best;
+}
+
+bool Kinds::precise(long double x) const { return x == 1.0000000000000000001L; }
+
 bool within_limit(int) { replay_not_implemented(); }

@@ -461,10 +461,14 @@ class Engine:
     return self.plain_matches(form, actual)
 
   def plain_matches(self, form, actual):
-    """Whether a value matches a plain form: the constant a `symbol` names, or a JSON value, exactly."""
+    """Whether a value matches a plain form: the constant a `symbol` names, an array whose elements are
+    each a position of their own, as `[{"get": "b1"}, 3]` (REPLAY.md "Result"), or a JSON value, exactly."""
     if is_symbol(form):
       want = self.symbol(form['symbol'])
       return type(actual) is type(want) and actual == want
+    if isinstance(form, list):
+      return (isinstance(actual, list) and len(actual) == len(form)
+              and all(self.matches(e, a) for e, a in zip(form, actual)))
     return same_value(form, actual)
 
   def check_names(self):

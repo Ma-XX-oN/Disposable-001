@@ -89,6 +89,18 @@ class Kinds:
     """Appends to values the number after its length: [1, 2] becomes [1, 2, 3]."""
     values.append(len(values) + 1)
 
+  def total(self, values):
+    """The sum of values."""
+    return sum(values)
+
+  def triple(self, value):
+    """value three times, in a list."""
+    return [value, value, value]
+
+  def longest(self, names):
+    """The Name in names with the longest text: that object itself, not a copy."""
+    return max(names, key=lambda n: len(n.text))
+
 
 def within_limit(value):
   """A comparator a recording can name in a `compare`: whether value is under 10."""

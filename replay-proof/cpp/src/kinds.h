@@ -95,4 +95,8 @@ class Kinds {
   int small() const;
   /** Appends to values the number after its size: {1, 2} becomes {1, 2, 3}. */
   void grow(std::vector<int>& values) const;
+  /** @return The longest of lengths. */
+  Meters longest(const std::vector<Meters>& lengths) const;
+  /** @return Whether x is 1.0000000000000000001, which a long double holds and a double doesn't. */
+  bool precise(long double x) const;
 };
