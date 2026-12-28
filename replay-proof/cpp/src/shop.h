@@ -1,0 +1,82 @@
+// Shop: an API under test that makes Parts in every kind of `new` (stage
+// 3d-2), and gets a Conn with a custom deleter from a Pool2.
+
+#pragma once
+
+#include <cstddef>
+#include <memory>
+#include <string>
+
+/** A part, made by every kind of `new` and as a local. */
+struct Part {
+  explicit Part(int v);
+  /** @return The value it was made with. */
+  int value() const;
+  int v;
+};
+
+/** A part with its own operator new and delete: a class-specific `new`. */
+struct Pooled {
+  explicit Pooled(int v);
+  static void* operator new(std::size_t n);
+  static void operator delete(void* p);
+  int v;
+};
+
+/** An over-aligned part: an aligned `new`. */
+struct alignas(64) Wide {
+  explicit Wide(int v);
+  int v;
+};
+
+/** A connection, which only its deleter frees. */
+class Conn {
+ public:
+  explicit Conn(std::string name);
+  /** @return Its name. */
+  const std::string& name() const;
+
+ private:
+  std::string name_;
+};
+
+/** Frees a Conn, counting how many it has freed. */
+struct ConnDeleter {
+  void operator()(Conn* c) const;
+  static int deleted;
+};
+
+/** The function that makes objects for ConnDeleter: written with the skeleton, as a constructor is. */
+std::unique_ptr<Conn, ConnDeleter> make_conn(const std::string& name);
+
+/** Opens connections. */
+class Pool2 {
+ public:
+  Pool2();
+  /** @return A new connection named name. */
+  std::unique_ptr<Conn, ConnDeleter> open(const std::string& name) const;
+};
+
+/** Makes parts, and uses a connection. */
+class Shop {
+ public:
+  /** @param pool The Pool2 it gets connections from. */
+  explicit Shop(const Pool2& pool);
+  /** @return The value of a Part made by `new`, then deleted. */
+  int single() const;
+  /** @return The value of a Part made by `new (std::nothrow)`. */
+  int nothrow() const;
+  /** @return The value of a Pooled made by its own operator new. */
+  int pooled() const;
+  /** @return The value of a Wide made by an aligned `new`. */
+  int wide() const;
+  /** @return The sum of the values of two Parts made by one `new[]`. */
+  int many() const;
+  /** @return The value of a local Part: a plain construction. */
+  int local() const;
+  /** @return 100 times the Conns its deleter freed, plus the name's length. */
+  int connect() const;
+
+ private:
+  const Pool2& pool_;
+};

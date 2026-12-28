@@ -941,12 +941,12 @@ void played_bind(const CallState& call, const void* value, Copier copy) {
   }
 }
 
-/** A played-back object's entry: its `type`, `pargs` or `value`, as replay_gen.py writes it; else none. */
+/** A played-back object's entry: its `type`, `pargs`, `value` or `from`, as replay_gen.py writes it; else none. */
 const ValueEntry* object_entry(const CallState& call) {
   State& s = st();
   const Json& exp = *s.expected[static_cast<size_t>(call.index)];
   const Json& form = exp["result"];
-  if (!form.has("pargs") && !form.has("value") && !form.has("type")) return nullptr;
+  if (!form.has("pargs") && !form.has("value") && !form.has("type") && !form.has("from")) return nullptr;
   return value_at(path_of(s.top, call.index) + ".val");
 }
 
@@ -1045,6 +1045,7 @@ Replay::Replay(std::function<void()> setup, std::function<void()> teardown, cons
     if (e.id.find('(') == std::string::npos) continue;  // an assignment hook: no identifier of its own
     s.entries[e.id] = &e;
     if (!e.new_id.empty()) s.entries[e.new_id] = &e;
+    if (!e.new_array_id.empty()) s.entries[e.new_array_id] = &e;
     if (e.target && !e.ctor) name_function(e.target, e.id);
   }
   for (const ValueEntry& v : map.values) s.values[v.path] = &v;

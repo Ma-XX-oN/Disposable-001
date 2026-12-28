@@ -422,10 +422,28 @@ CALLBACK_CASES = [
   ('91 a function value naming no such function', 'written', 'chooser-bad-function', 'surface',
    {'status': 'ERROR', 'reason': 'invalid_recording'}, False),
 ]
+# Stage 3d-2 (C++): every kind of `new` (plain, nothrow, a class's own,
+# aligned, and new[] with a record per element) told from a plain
+# construction, and a std::unique_ptr with a deleter of its own, played back
+# from the function `from` names.
+SHOP_CASES = [
+  ('92 Shop surface', 'written', 'shop', 'surface', {'status': 'PASS', 'verified': 9}, True),
+  ('93 Shop implementation, all written', 'written', 'shop', 'implementation',
+   {'status': 'PASS', 'verified': 23, 'real_calls': 14, 'played_back': 0}, True),
+  ('94 Shop implementation, its dependencies skeletons', 'shop-deps-skeleton', 'shop', 'implementation',
+   {'status': 'PASS', 'verified': 23, 'real_calls': 7, 'played_back': 7}, True),
+  ('95 Shop surface, its dependencies skeletons', 'shop-deps-skeleton', 'shop', 'surface',
+   {'status': 'FAIL', 'reason': 'not_implemented', 'interaction': 3, 'actual.fn': Prefix('Part::value(')}, False),
+  ('96 a new[] recorded as two new', 'written', 'shop-wrong-new', 'implementation',
+   {'status': 'FAIL', 'reason': 'call_mismatch', 'interaction': 3, 'call': 1}, False),
+  ('97 a deleter of its own, played back with no from', 'shop-deps-skeleton', 'shop-no-from', 'implementation',
+   {'status': 'ERROR', 'reason': 'invalid_recording'}, False),
+]
+
 CPP_STAGE3D += CALLBACK_CASES[:3] + [
   ('89 Chooser surface, the callbacks skeletons', 'callbacks-skeleton', 'chooser', 'surface',
    {'status': 'FAIL', 'reason': 'not_implemented', 'interaction': 3, 'actual.fn': Prefix('less(')}, False),
-] + CALLBACK_CASES[3:]
+] + CALLBACK_CASES[3:] + SHOP_CASES
 PY_STAGE3D += CALLBACK_CASES[:3] + [
   ('89 Chooser surface, the callbacks skeletons', 'callbacks-skeleton', 'chooser', 'surface',
    {'status': 'FAIL', 'reason': 'not_implemented', 'interaction': 3, 'actual.fn': 'less'}, False),

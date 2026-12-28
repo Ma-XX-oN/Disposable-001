@@ -94,12 +94,13 @@ def split_call(text):
 def parse(identifier):
   """A function identifier: a member (`C::f(int) const`), a constructor, a free function (`f(int)`,
   `ns::f(int)`) or a static member, the last two alike, or a call operator (`C::operator()(int)`)."""
-  if identifier.startswith('new '):  # a `new` expression: the same constructor, told apart at run time
-    f = parse(identifier[4:])
-    if not f['ctor']:
-      raise Invalid(f'{identifier!r}: only a constructor can be a new expression')
-    f['new_id'] = identifier
-    return f
+  for prefix, key in (('new[] ', 'new_array_id'), ('new ', 'new_id')):
+    if identifier.startswith(prefix):  # a `new` expression: the same constructor, told apart at run time
+      f = parse(identifier[len(prefix):])
+      if not f['ctor']:
+        raise Invalid(f'{identifier!r}: only a constructor can be a new expression')
+      f[key] = identifier
+      return f
   text, const = identifier, False
   if text.endswith(' const'):
     text, const = text[:-len(' const')].rstrip(), True
@@ -135,7 +136,7 @@ def entry(f, hooked):
   if f['ctor'] and hooked:
     plain = 'true' if f.get('plain_named', True) else 'false'
     return (f'replay::hooked_constructor<{cls_params}>("{f["id"]}", "{f["cls"]}", '
-            f'"{f.get("new_named", "")}", {plain})')
+            f'"{f.get("new_named", "")}", {plain}, "{f.get("new_array_named", "")}")')
   if f['ctor']:
     return f'replay::constructor<{cls_params}>("{f["id"]}", "{f["cls"]}")'
   kind = 'hooked_method' if hooked else 'method'
@@ -426,6 +427,15 @@ def generate(recording, view):
         add_value(f'{base}.res', r, result, matched, True, eps)
       elif r and isinstance(result, dict) and 'set' in result and 'expected' in result:
         add_value(f'{base}.res', r, written(result, 'expected'), matched, True, eps)
+      elif r and matched and isinstance(result, dict) and 'from' in result:
+        # A played-back std::unique_ptr with a deleter of its own: from the
+        # function that makes objects for that deleter, called for real.
+        src = result['from']
+        g = parse(full(src['fn']))
+        args = ', '.join(render(a, arg_type(g, n)) for n, a in enumerate(src.get('pargs', [])))
+        name = f'{g["cls"]}::{g["name"]}' if g['cls'] else g['name']
+        values[f'{base}.val'] = (f'replay::from_value<{r}>("{base}.val", '
+                                 f'+[]() -> replay::Plain<{r}> {{ return {name}({args}); }})')
       elif (r and matched and isinstance(result, dict) and any(k in result for k in ('pargs', 'value', 'type'))
             and any(k in result for k in ('set', 'move', 'copy'))):
         # A played-back object, of the class `type` names (which may derive
@@ -488,8 +498,9 @@ def generate(recording, view):
 
   for k, rec in enumerate(records):
     f = parse(full(rec['fn']))
-    if 'new_id' in f:
-      raise Invalid(f'{f["new_id"]}: a top-level record is a plain construction, never a new expression')
+    if 'new_id' in f or 'new_array_id' in f:
+      raise Invalid(f'{f.get("new_id", f.get("new_array_id"))}: a top-level record is a plain construction, '
+                    'never a new expression')
     top[f['id']] = f
     if f['ctor'] and 'ctor' in rec:
       classes[rec['ctor']['set']] = f['cls']
@@ -507,9 +518,11 @@ def generate(recording, view):
       entries.append(result)
     for i, c in enumerate(entries):
       g = parse(full(c['fn']))
-      h = hooked.setdefault(g['id'], dict(g, plain_named=False, new_named=''))
+      h = hooked.setdefault(g['id'], dict(g, plain_named=False, new_named='', new_array_named=''))
       if 'new_id' in g:
-        h['new_named'] = g['new_id']  # one hook serves both forms of a constructor
+        h['new_named'] = g['new_id']  # one hook serves every form of a constructor
+      elif 'new_array_id' in g:
+        h['new_array_named'] = g['new_array_id']
       else:
         h['plain_named'] = True
       call_values(c, g, f'{base}c{i}', True)

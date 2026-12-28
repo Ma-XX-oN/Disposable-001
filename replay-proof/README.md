@@ -104,6 +104,17 @@ Stage 3d, part 1b, covers a Chooser that calls back what it's given:
 - a callable built by Replay from its type alone (`{"type": "Less"}`), whose
   copy has no name, so its calls aren't listed.
 
+Stage 3d, part 2, covers a Shop (C++):
+
+- every kind of `new` told from a plain construction: `new`, `new
+  (std::nothrow)`, a class's own `operator new` and an aligned one, named
+  `new T::T(...)`, and `new T[2]{...}`, named `new[] T::T(...)`, one record
+  per element; each allocation's kind comes from the call instruction that
+  made it, and a `new[]`'s element is matched by its address in it;
+- a `std::unique_ptr` with a deleter of its own, played back from the
+  function its `from` names, which Replay calls for real, so the deleter
+  frees what it expects; without `from`, an ERROR.
+
 Each case lays one code state (`<lang>/stages/<state>/`) over the code under
 test (`<lang>/src/`) in a fresh working copy and runs one recording in one
 view:
@@ -201,5 +212,11 @@ view:
 | 89 | callbacks-skeleton | chooser | surface | FAIL `not_implemented`, interaction 3, `actual.fn` the free function `less` |
 | 90 | written | chooser-value | surface / implementation | PASS: a callable built from its type, a free function at the top level |
 | 91 | written | chooser-bad-function | surface | ERROR `invalid_recording`: a function value naming no such function (C++: parameters that differ from the type's) |
+| 92 | written | shop | surface | C++ only: PASS |
+| 93 | written | shop | implementation | C++ only: PASS, every call real: every kind of `new` and a plain construction named as recorded |
+| 94 | shop-deps-skeleton | shop | implementation | C++ only: PASS, the dependencies' calls played back; the Conn from `make_conn`, freed by its own deleter |
+| 95 | shop-deps-skeleton | shop | surface | C++ only: FAIL `not_implemented`, interaction 3 |
+| 96 | written | shop-wrong-new | implementation | C++ only: FAIL `call_mismatch`, interaction 3, call 1: a `new[]` where the recording says `new` |
+| 97 | shop-deps-skeleton | shop-no-from | implementation | C++ only: ERROR `invalid_recording`: a deleter of its own played back with no `from` |
 
 Run one language: `python run_cases.py <python|cpp>`.

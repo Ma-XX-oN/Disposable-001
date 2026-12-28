@@ -335,6 +335,8 @@ struct ValueEntry {
    * null, with `new`, for a smart pointer to own.
    */
   void* (*make_object)(const ValueEntry& e, std::unique_ptr<SlotBase>* kept) = nullptr;
+  /** A played-back `std::unique_ptr` with a custom deleter: `make` calls the function its `from` names. */
+  bool from = false;
 };
 
 template <class T>
@@ -488,7 +490,9 @@ using ObjectT = typename ObjectOf<R>::type;
 /** The object an argument refers to: a reference's or pointer's, or a by-value parameter itself. */
 template <class A, class V>
 const void* address_of(V& v) {
-  if constexpr (std::is_pointer_v<Plain<A>>)
+  if constexpr (std::is_pointer_v<Plain<A>> && std::is_function_v<std::remove_pointer_t<Plain<A>>>)
+    return reinterpret_cast<const void*>(v);  // a function pointer: no implicit conversion to void*
+  else if constexpr (std::is_pointer_v<Plain<A>>)
     return v;
   else
     return &v;
@@ -587,7 +591,10 @@ struct Held {
       return std::move(*static_cast<T*>(object));
     } else if constexpr (std::is_pointer_v<T>) {
       if (made) return *made;
-      return static_cast<T>(object);
+      if constexpr (std::is_function_v<std::remove_pointer_t<T>>)
+        return reinterpret_cast<T>(object);  // a function pointer: static_cast can't take one from void*
+      else
+        return static_cast<T>(object);
     } else {
       if (made) return std::move(*made);
       T& from = *static_cast<T*>(object);
@@ -738,11 +745,13 @@ const void* return_slot(bool member);
  * intercept.cpp: whether the running hooked constructor, of `self`, was
  * called by a `new` expression (REPLAY.md "Constructions in calls"): `self`
  * is a pointer an operator new returned that nothing has been constructed
- * into yet, both were entered with the same stack pointer, and the call
- * instruction before the constructor's return address calls one of its `n`
- * variants in `ctors`, directly or through an import stub.
+ * into yet (for a `new[]`, an address in what it returned), both were
+ * entered with the same stack pointer, and the call instruction before the
+ * constructor's return address calls one of its `n` variants in `ctors`,
+ * directly or through an import stub. Returns 1 for a `new`, 2 for a
+ * `new[]`'s element, and 0 for neither.
  */
-bool made_by_new(const void* self, void* const* ctors, std::size_t n);
+int made_by_new(const void* self, void* const* ctors, std::size_t n);
 /** Whether hooks pass calls straight through now: an API's inside, init, teardown or Replay's own call. */
 bool passing();
 #endif
@@ -804,6 +813,24 @@ void keep(std::unique_ptr<SlotBase> slot);
  * can name a class that can be built where the function returns an abstract
  * one (REPLAY.md "Returned objects").
  */
+/**
+ * A played-back `std::unique_ptr` with a custom deleter (REPLAY.md "Returned
+ * objects"): `make` calls the function that makes objects for that deleter,
+ * as the recording's `from` names it, so the deleter frees what it expects.
+ */
+template <class R>
+ValueEntry from_value(const char* path, Plain<R> (*make)()) {
+  ValueEntry v = value<R>(path, make, nullptr);
+  v.from = true;
+  return v;
+}
+
+/** Whether T is a `std::unique_ptr` with a deleter of its own. */
+template <class T>
+struct CustomDeleter : std::false_type {};
+template <class U, class D>
+struct CustomDeleter<std::unique_ptr<U, D>> : std::bool_constant<!std::is_same_v<D, std::default_delete<U>>> {};
+
 template <class U, class B>
 ValueEntry object_value(const char* path, Plain<B> (*make)()) {
   static_assert(std::is_same_v<Plain<U>, Plain<B>> || std::is_base_of_v<Plain<U>, Plain<B>>,
@@ -866,6 +893,15 @@ R played_back_object(const CallState& call, const Json& form, const char* id, co
       }
       played_object(call, form, obj, true, false, nullptr);
       return obj;
+    } else if constexpr (CustomDeleter<T>::value) {
+      // From the function that makes objects for its deleter, which Replay
+      // calls for real, so the deleter frees what it expects.
+      if (!e || !e->from)
+        fail_error("invalid_recording", std::string(id) + ": a played-back " + type_name(typeid(T)) +
+                                            " has a deleter of its own, so its object comes from the function `from` names");
+      T made = make_value<T>(*e);
+      played_object(call, form, made.get(), true, false, nullptr);
+      return made;
     } else {
       U* obj = nullptr;
       if (e && e->make_object) {
@@ -913,6 +949,7 @@ struct CtorVariant {
 struct Entry {
   std::string id;   ///< full function identifier, as in the recording
   std::string new_id;  ///< hooked constructor: its `new T::T(...)` identifier, when the recording names it
+  std::string new_array_id;  ///< hooked constructor: its `new[] T::T(...)` identifier, when the recording names it
   std::string cls;  ///< the class it belongs to
   bool ctor = false;
   bool free = false;  ///< a free function or a static member: called with no receiver
@@ -1382,13 +1419,15 @@ struct CtorTargets {
 
 /**
  * One hook per constructor variant found (Itanium C1/C2 may both exist). A
- * `new T(...)` and a plain construction reach the same constructor; the hook
- * tells them apart, and a form the recording doesn't name runs unmatched.
+ * `new T(...)`, a `new T[n]`'s elements and a plain construction reach the
+ * same constructor; the hook tells them apart, and a form the recording
+ * doesn't name runs unmatched.
  */
 template <class C, int K, class... A>
 struct CtorHook {
-  static inline const char* id = nullptr;      ///< the plain form's identifier, if the recording names it
-  static inline const char* new_id = nullptr;  ///< the `new` form's, if the recording names it
+  static inline const char* id = nullptr;            ///< the plain form's identifier, if the recording names it
+  static inline const char* new_id = nullptr;        ///< the `new` form's, if the recording names it
+  static inline const char* new_array_id = nullptr;  ///< the `new[]` form's, if the recording names it
 #ifdef REPLAY_MEMBER_ORIGINAL
   static inline void* (CtorHook::*original)(typename HookParamOf<A>::type...) = nullptr;
   void call_original(typename HookParamOf<A>::type... a) {
@@ -1405,7 +1444,10 @@ struct CtorHook {
   void* replacement(typename HookParamOf<A>::type... a) {
     void* self = this;
     const char* chosen = nullptr;
-    if (!passing()) chosen = new_id && made_by_new(self, CtorTargets<C, A...>::addrs, 4) ? new_id : id;
+    if (!passing()) {
+      int kind = new_id || new_array_id ? made_by_new(self, CtorTargets<C, A...>::addrs, 4) : 0;
+      chosen = kind == 1 ? new_id : kind == 2 ? new_array_id : id;
+    }
     if (!chosen) {  // not matched: an API's inside, Replay's own, or a form the recording doesn't name
       call_original(static_cast<typename HookParamOf<A>::type&&>(a)...);
       return self;
@@ -1480,27 +1522,34 @@ std::vector<Entry> copy_constructors(const char* cls) {
 }
 
 template <class C, int K, class... A>
-CtorVariant ctor_hook(const char* id, const char* new_id) {
+CtorVariant ctor_hook(const char* id, const char* new_id, const char* new_array_id) {
   using H = CtorHook<C, K, A...>;
   H::id = id;
   H::new_id = new_id;
+  H::new_array_id = new_array_id;
   return {code_address(&H::replacement), reinterpret_cast<void**>(&H::original), &CtorTargets<C, A...>::addrs[K]};
 }
 
 /**
- * A hooked constructor; it can be a top-level call too. `new_id` names its
- * `new T::T(...)` form, when the recording does; `plain` says whether the
- * recording names the plain form too.
+ * A hooked constructor; it can be a top-level call too. `new_id` and
+ * `new_array_id` name its `new T::T(...)` and `new[] T::T(...)` forms, when
+ * the recording does; `plain` says whether the recording names the plain
+ * form too.
  */
 template <class C, class... A>
-Entry hooked_constructor(const char* id, const char* cls, const char* new_id = "", bool plain = true) {
+Entry hooked_constructor(const char* id, const char* cls, const char* new_id = "", bool plain = true,
+                         const char* new_array_id = "") {
   Entry e = constructor<C, A...>(id, cls);
   e.hooked = true;
   e.new_id = new_id;
+  e.new_array_id = new_array_id;
   const char* plain_id = plain ? id : nullptr;
   const char* new_form = *new_id ? new_id : nullptr;
-  e.ctor_hooks = {ctor_hook<C, 0, A...>(plain_id, new_form), ctor_hook<C, 1, A...>(plain_id, new_form),
-                  ctor_hook<C, 2, A...>(plain_id, new_form), ctor_hook<C, 3, A...>(plain_id, new_form)};
+  const char* new_array_form = *new_array_id ? new_array_id : nullptr;
+  e.ctor_hooks = {ctor_hook<C, 0, A...>(plain_id, new_form, new_array_form),
+                  ctor_hook<C, 1, A...>(plain_id, new_form, new_array_form),
+                  ctor_hook<C, 2, A...>(plain_id, new_form, new_array_form),
+                  ctor_hook<C, 3, A...>(plain_id, new_form, new_array_form)};
   return e;
 }
 

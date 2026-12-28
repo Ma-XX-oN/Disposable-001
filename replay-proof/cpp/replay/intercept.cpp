@@ -61,10 +61,7 @@ std::vector<void*> functions_named(const std::string& id) {
   return found;
 }
 
-// ---- `new T(...)` or a plain construction? (REPLAY.md "Constructions in calls") ----
-// Every operator new is attached to; each allocation's pointer and the stack
-// pointer it was entered with are kept, in a ring that the listener fills
-// without allocating, since its own allocations would reach it again.
+// ---- `new T(...)`, `new T[n]` or a plain construction? (REPLAY.md "Constructions in calls") ----
 
 guint64 sp_of(const GumCpuContext* c) {
 #if defined(__aarch64__) || defined(_M_ARM64)
@@ -74,29 +71,15 @@ guint64 sp_of(const GumCpuContext* c) {
 #endif
 }
 
-struct Allocation {
-  const void* ptr;
-  guint64 sp;
-  bool used;  // something was constructed into it
-};
-constexpr std::size_t kAllocations = 256;
-Allocation allocations[kAllocations];
-std::size_t next_allocation = 0;
-guint64 entered_sp[64];
-int new_depth = 0;
-
-void on_new_enter(GumInvocationContext* ic, gpointer) {
-  if (new_depth < 64) entered_sp[new_depth] = sp_of(ic->cpu_context);
-  ++new_depth;
-}
-
-void on_new_leave(GumInvocationContext* ic, gpointer) {
-  if (new_depth == 0) return;
-  --new_depth;
-  if (new_depth >= 64) return;
-  allocations[next_allocation % kAllocations] = {gum_invocation_context_get_return_value(ic), entered_sp[new_depth],
-                                                 false};
-  ++next_allocation;
+/** The first argument as the call arrived: the size an operator new is asked for. */
+guint64 first_arg(const GumCpuContext* c) {
+#if defined(__aarch64__) || defined(_M_ARM64)
+  return c->x[0];
+#elif defined(_WIN32)
+  return c->rcx;
+#else
+  return c->rdi;
+#endif
 }
 
 /** The target of the call instruction that ends at `ret`, or null if it's indirect. */
@@ -161,36 +144,117 @@ gpointer through_stub(gpointer t) {
 #endif
 }
 
-/** Every `operator new(std::size_t)` in the process: the executable's own (MSVC's static runtime) or the C++ runtime's. */
-std::vector<void*> operator_news() {
-  std::vector<void*> found;
-#ifdef _WIN32
-  for (const auto& f : module_functions()) {
-    bool seen = false;
-    for (void* a : found) seen = seen || a == f.second;
-    if (f.first == "operator new(unsigned __int64)" && !seen) found.push_back(f.second);
+// Every operator new is attached to: the global ones, `new`, `new[]`,
+// nothrow and aligned, and every class's own. Each allocation's pointer, size
+// and kind, and the stack pointer its operator new was entered with, are kept
+// in a ring that the listener fills without allocating, since its own
+// allocations would reach it again. The kind comes from the call instruction
+// that made the allocation, since frida-gum hooks an operator new that is
+// only a jump (as MSVC's operator new[] can be) at the jump's target.
+
+constexpr int kNew = 1, kNewArray = 2;
+
+struct NewFunction {
+  void* fn;
+  int kind;  // kNew or kNewArray
+};
+std::vector<NewFunction> new_functions;  // filled before anything is hooked
+
+struct Allocation {
+  const void* ptr;
+  guint64 size;
+  guint64 sp;
+  int kind;
+  bool used;  // a `new`: something was constructed into it
+};
+constexpr std::size_t kAllocations = 256;
+Allocation allocations[kAllocations];
+std::size_t next_allocation = 0;
+
+struct Entered {
+  guint64 sp, size;
+  int kind;
+};
+Entered entered[64];
+int new_depth = 0;
+
+/** The kind of the operator new the call instruction ending at `ret` calls: kNew when it's no other. */
+int new_kind_of_call(gpointer ret) {
+  gpointer t = call_target(ret);
+  for (int step = 0; step < 4 && t; ++step) {
+    for (const NewFunction& f : new_functions)
+      if (f.fn == t) return f.kind;
+    t = through_stub(t);
   }
+  return kNew;
+}
+
+void on_new_enter(GumInvocationContext* ic, gpointer) {
+  if (new_depth < 64)
+    entered[new_depth] = {sp_of(ic->cpu_context), first_arg(ic->cpu_context),
+                          new_kind_of_call(gum_invocation_context_get_return_address(ic))};
+  ++new_depth;
+}
+
+void on_new_leave(GumInvocationContext* ic, gpointer) {
+  if (new_depth == 0) return;
+  --new_depth;
+  if (new_depth >= 64) return;
+  const Entered& e = entered[new_depth];
+  allocations[next_allocation % kAllocations] = {gum_invocation_context_get_return_value(ic), e.size, e.sp, e.kind,
+                                                 false};
+  ++next_allocation;
+}
+
+/** The kind of operator new a function's identifier names, or 0: placement new isn't an allocation. */
+int new_kind_named(const std::string& id) {
+  std::size_t at = id.rfind("operator new");
+  if (at == std::string::npos || (at > 0 && (at < 2 || id.compare(at - 2, 2, "::") != 0))) return 0;
+  if (id.find("void*") != std::string::npos || id.find("void *") != std::string::npos) return 0;  // placement
+  return id.compare(at, 15, "operator new[](") == 0 ? kNewArray : id.compare(at, 13, "operator new(") == 0 ? kNew : 0;
+}
+
+/** Every operator new in the process: global ones, the executable's own or the C++ runtime's, and every class's own. */
+std::vector<NewFunction> operator_news() {
+  std::vector<NewFunction> found;
+  auto add = [&](void* a, int kind) {
+    for (const NewFunction& f : found)
+      if (f.fn == a) return;
+    found.push_back({a, kind});
+  };
+#ifdef _WIN32
+  for (const auto& f : module_functions())
+    if (int kind = new_kind_named(f.first)) add(f.second, kind);
 #else
   struct Search {
-    std::vector<void*>* found;
-  } search{&found};
+    decltype(add)* add;
+  } search{&add};
   gum_process_enumerate_modules(
       [](GumModule* m, gpointer data) -> gboolean {
         gum_module_enumerate_exports(
             m,
             [](const GumExportDetails* d, gpointer data) -> gboolean {
+              // Global ones by their Itanium names (Mach-O's have an extra
+              // underscore): _Znw for `new`, _Zna for `new[]`, then the size
+              // type and, for nothrow and aligned ones, more; `Pv` after the
+              // size type is placement new.
               std::string n = d->name ? d->name : "";
-              std::size_t i = n.find_first_not_of('_');  // Mach-O names have an extra underscore
-              if (i != std::string::npos && i > 0 && n.compare(i, std::string::npos, "Znwm") == 0) {
-                auto* s = static_cast<Search*>(data);
-                void* a = GSIZE_TO_POINTER(d->address);
-                bool seen = false;
-                for (void* f : *s->found) seen = seen || f == a;
-                if (!seen) s->found->push_back(a);
-              }
+              std::size_t i = n.find_first_not_of('_');
+              if (i != std::string::npos && i > 0 && n.size() > i + 3 && n.compare(i, 2, "Zn") == 0 &&
+                  (n[i + 2] == 'w' || n[i + 2] == 'a') && n.compare(i + 4, 2, "Pv") != 0)
+                (*static_cast<Search*>(data)->add)(GSIZE_TO_POINTER(d->address), n[i + 2] == 'w' ? kNew : kNewArray);
               return TRUE;
             },
             data);
+        return TRUE;
+      },
+      &search);
+  gum_module_enumerate_symbols(  // classes' own, in the executable
+      gum_process_get_main_module(),
+      [](const GumSymbolDetails* d, gpointer data) -> gboolean {
+        if (d->name)
+          if (int kind = new_kind_named(identifier_of(d->name)))
+            (*static_cast<Search*>(data)->add)(GSIZE_TO_POINTER(d->address), kind);
         return TRUE;
       },
       &search);
@@ -230,7 +294,7 @@ std::string install_hooks(const SymbolMap& map) {
       failures += e.id + ": found " + std::to_string(variants.size()) + " constructor symbols named " + symbol + "; ";
       continue;
     }
-    if (!e.new_id.empty()) wants_new = true;
+    if (!e.new_id.empty() || !e.new_array_id.empty()) wants_new = true;
     for (size_t k = 0; k < variants.size(); ++k) {
       name_function(variants[k], e.id);
       if (e.ctor_hooks[k].target) *e.ctor_hooks[k].target = variants[k];
@@ -242,37 +306,44 @@ std::string install_hooks(const SymbolMap& map) {
     }
   }
   if (wants_new) {
-    std::vector<void*> news = operator_news();
-    if (news.empty()) failures += "no operator new found to tell a new expression by; ";
+    new_functions = operator_news();  // before attaching, so a jump at an entry is read as it was
+    if (new_functions.empty()) failures += "no operator new found to tell a new expression by; ";
     GumInvocationListener* listener = gum_make_call_listener(on_new_enter, on_new_leave, nullptr, nullptr);
-    for (void* fn : news) gum_interceptor_attach(interceptor, fn, listener, nullptr);
+    // Attaching twice to one function, as when one operator new is a jump to
+    // another, is refused, and does no harm.
+    for (const NewFunction& f : new_functions) gum_interceptor_attach(interceptor, f.fn, listener, nullptr);
   }
   gum_interceptor_end_transaction(interceptor);
   return failures;
 }
 
-bool made_by_new(const void* self, void* const* ctors, std::size_t n) {
+int made_by_new(const void* self, void* const* ctors, std::size_t n) {
   GumInvocationContext* ic = gum_interceptor_get_current_invocation();
-  if (!ic) return false;
+  if (!ic) return 0;
   guint64 sp = sp_of(ic->cpu_context);
   for (std::size_t k = 0; k < kAllocations && k < next_allocation; ++k) {
     Allocation& a = allocations[(next_allocation - 1 - k) % kAllocations];
-    if (a.ptr != self || a.used) continue;  // rule 1: what an operator new returned, nothing built in it yet
-    if (a.sp != sp) return false;           // rule 2: else it's a member or a base of what was allocated
+    // Rule 1: what an operator new returned, nothing built in it yet; for a
+    // `new[]`, an element: an address in what it returned.
+    const auto* p = static_cast<const unsigned char*>(self);
+    const auto* start = static_cast<const unsigned char*>(a.ptr);
+    bool in = a.kind == kNewArray ? p >= start && p < start + a.size : a.ptr == self && !a.used;
+    if (!in) continue;
+    if (a.sp != sp) return 0;  // rule 2: else it's a member or a base of what was allocated
     // Rule 3: the caller calls the constructor itself, not a function that
     // reached it by a tail call.
     gpointer t = call_target(gum_invocation_context_get_return_address(ic));
     for (int step = 0; step < 4 && t; ++step) {
       for (std::size_t v = 0; v < n; ++v)
         if (ctors[v] && t == ctors[v]) {
-          a.used = true;
-          return true;
+          if (a.kind == kNew) a.used = true;
+          return a.kind;
         }
       t = through_stub(t);
     }
-    return false;
+    return 0;
   }
-  return false;
+  return 0;
 }
 
 const void* return_slot(bool member) {

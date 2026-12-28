@@ -1,0 +1,4 @@
+{"surface": {"build": ["python", "build.py", "surface"], "run": ["python", "run.py", "surface"]}, "implementation": {"build": ["python", "build.py", "implementation"], "run": ["python", "run.py", "implementation"]}, "imports": ["#include \"shop.h\""]}
+{"fn": "Pool2::Pool2()", "ctor": {"set": "pool"}}
+{"fn": "Shop::Shop(const Pool2&)", "pargs": [{"get": "pool"}], "ctor": {"set": "s"}}
+{"obj": {"get": "s"}, "fn": "Shop::many() const", "result": 11, "description": "new Part[2], recorded as two new Part", "calls": [{"fn": "new Part::Part(int)", "pargs": [5], "ctor": {"set": "a0"}}, {"fn": "new Part::Part(int)", "pargs": [6], "ctor": {"set": "a1"}}, {"obj": {"get": "a0"}, "fn": "Part::value() const", "result": 5}, {"obj": {"get": "a1"}, "fn": "Part::value() const", "result": 6}]}
