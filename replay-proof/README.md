@@ -158,8 +158,10 @@ CI (a `windows-latest` job each) and locally. Put `C:\msys64\mingw64\bin`
 frida-gum).
 
 - Function names come from the executable's own COFF symbol table, which
-  GNU ld and lld both keep: DbgHelp finds GCC's functions only through
-  CodeView, and there without their parameters.
+  GNU ld and lld both keep, with their Itanium names, parameters and all.
+  DbgHelp doesn't read it, and finds GCC's functions only through CodeView,
+  which GCC 15 and 16 can't write for code using an enum with no
+  enumerators, such as an aligned `new`'s `std::align_val_t`.
 - A MinGW program can't link frida-gum's devkit, which is built with MSVC,
   but it can call frida-gum's C functions in a DLL built from the devkit
   with MSVC: `build.py` builds `fridashim.dll` once, with the exports

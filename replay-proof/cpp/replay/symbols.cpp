@@ -95,8 +95,10 @@ struct CoffFunction {
 
 /**
  * MinGW: the executable's functions, from its own COFF symbol table, sorted
- * by address. DbgHelp gives GCC's functions only from CodeView, and there
- * without their parameters, so overloads look alike; an Itanium name has them.
+ * by address, with their Itanium names, parameters and all. DbgHelp finds
+ * GCC's functions only through CodeView, which GCC 15 and 16 can't write for
+ * code using an enum with no enumerators, such as an aligned new's
+ * std::align_val_t; the COFF table needs no debug information at all.
  */
 const std::vector<CoffFunction>& coff_functions() {
   static std::vector<CoffFunction> functions;
