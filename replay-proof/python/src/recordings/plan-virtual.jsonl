@@ -1,0 +1,4 @@
+{"surface": {"run": ["python", "-m", "replay", "--surface"]}, "implementation": {"run": ["python", "-m", "replay", "--implementation"]}, "imports": ["from geo import Geo, Shape, Square", "from plan import Plan", "from init_proof import setup, teardown"], "init": {"setup": "setup()", "teardown": "teardown()"}, "note": "Stage 3e: an override, called through a Shape, named by the override that runs."}
+{"fn": "Geo.__init__", "ctor": {"set": "g"}}
+{"fn": "Plan.__init__", "pargs": [{"get": "g"}], "ctor": {"set": "p"}}
+{"obj": {"get": "p"}, "fn": "Plan.label", "result": 47, "calls": [{"obj": {"get": "g"}, "fn": "Geo.make", "result": {"set": "s", "type": "Square"}}, {"obj": {"get": "s"}, "fn": "Square.sides", "result": 4, "note": "called through the Shape: Square's override runs"}, {"obj": {"get": "s"}, "fn": "Shape.id", "result": 7}]}

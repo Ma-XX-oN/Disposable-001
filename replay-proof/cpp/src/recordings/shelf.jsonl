@@ -1,0 +1,9 @@
+{"surface": {"build": ["python", "build.py", "surface"], "run": ["python", "run.py", "surface"]}, "implementation": {"build": ["python", "build.py", "implementation"], "run": ["python", "run.py", "implementation"]}, "imports": ["#include \"shelf.h\"", "#include \"init_proof.h\""], "init": {"setup": "proof_setup()", "teardown": "proof_teardown()"}, "note": "Stage 3e: a Shelf on Slots, whose functions are operators, with a class template and a function template: identifiers with operators and template arguments."}
+{"fn": "Shelf::Shelf(int)", "pargs": [4], "ctor": {"set": "s"}, "calls": [{"fn": "Slots::Slots(int)", "pargs": [4], "ctor": {"set": "s.slots_"}}]}
+{"obj": {"get": "s"}, "fn": "Shelf::push(int)", "pargs": [3], "calls": [{"obj": {"get": "s.slots_"}, "fn": "Slots::operator[](int)", "pargs": [0], "result": {"set": "slot0"}, "note": "the slot, which push writes 3 into"}]}
+{"obj": {"get": "s"}, "fn": "Shelf::peek() const", "result": {"obj": {"get": "s.slots_"}, "fn": "Slots::operator[](int) const", "pargs": [0], "result": 3}}
+{"obj": {"get": "s"}, "fn": "Shelf::same(const Shelf&) const", "pargs": [{"get": "s"}], "result": true, "calls": [{"obj": {"get": "s.slots_"}, "fn": "Slots::operator==(const Slots&) const", "pargs": [{"get": "s.slots_"}], "result": true}]}
+{"obj": {"get": "s"}, "fn": "Shelf::usable() const", "result": true, "calls": [{"obj": {"get": "s.slots_"}, "fn": "Slots::operator bool() const", "result": true}]}
+{"obj": {"get": "s"}, "fn": "Shelf::boxed() const", "result": 10, "calls": [{"fn": "Box<int>::Box(int)", "pargs": [10], "ctor": {"set": "b"}}, {"obj": {"get": "b"}, "fn": "Box<int>::get() const", "result": 10}, {"fn": "biggest<int>(int, int)", "pargs": [10, 2], "result": 10}]}
+{"obj": {"get": "s"}, "fn": "Shelf::pop()", "result": {"obj": {"get": "s.slots_"}, "fn": "Slots::operator[](int)", "pargs": [0], "result": 3}}
+{"obj": {"get": "s"}, "fn": "Shelf::size() const", "result": {"set": "var", "expected": 0}}

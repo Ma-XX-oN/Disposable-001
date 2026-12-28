@@ -1,0 +1,7 @@
+{"surface": {"build": ["python", "build.py", "surface"], "run": ["python", "run.py", "surface"]}, "implementation": {"build": ["python", "build.py", "implementation"], "run": ["python", "run.py", "implementation"]}, "imports": ["#include \"stack.h\"", "#include \"init_proof.h\""], "init": {"setup": "proof_setup()", "teardown": "proof_teardown()"}, "symbol-table": {"Stack": "Stack::Stack(int)", "push": "Stack::push(int)", "pop": "Stack::pop()", "Array": "Array::Array(int)", "set": "Array::set(int, int)", "get": "Array::get(int) const"}, "note": "Replay's own top-level calls to functions other records name in calls: their hooks let those calls through."}
+{"fn": "Stack", "pargs": [10], "ctor": {"set": "s"}, "calls": [{"fn": "Array", "pargs": [10], "ctor": {"set": "s.a_"}}]}
+{"fn": "Array", "pargs": [4], "ctor": {"set": "b"}, "note": "Replay constructs an Array itself, whose constructor the Stack's names in calls"}
+{"obj": {"get": "b"}, "fn": "set", "pargs": [0, 7], "note": "and calls set and get itself, which push and pop name in calls"}
+{"obj": {"get": "s"}, "fn": "push", "pargs": [3], "calls": [{"obj": {"get": "s.a_"}, "fn": "set", "pargs": [0, 3]}]}
+{"obj": {"get": "b"}, "fn": "get", "pargs": [0], "result": 7}
+{"obj": {"get": "s"}, "fn": "pop", "result": {"obj": {"get": "s.a_"}, "fn": "get", "pargs": [0], "result": 3}}

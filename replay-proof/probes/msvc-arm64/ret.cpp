@@ -26,4 +26,7 @@ Copy8 Foo::copy8() const { return Copy8(k); }
 Dtor8 Foo::dtor8() const { return Dtor8{k}; }
 Big free_big(long long k) { return Big{k, 2, 3}; }
 Small8 free_small8(long long k) { return Small8{k}; }
+Small16 free_small16(long long k) { return Small16{k, 2}; }
+Ctor8 free_ctor8(long long k) { return Ctor8(k); }
+Copy8 free_copy8(long long k) { return Copy8(k); }
 Dtor8 free_dtor8(long long k) { return Dtor8{k}; }

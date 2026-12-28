@@ -1,0 +1,3 @@
+{"surface": {"build": ["python", "build.py", "surface"], "run": ["python", "run.py", "surface"]}, "implementation": {"build": ["python", "build.py", "implementation"], "run": ["python", "run.py", "implementation"]}, "imports": ["#include \"stack.h\"", "#include \"init_proof.h\""], "init": {"setup": "proof_setup()", "teardown": "proof_teardown()"}, "symbol-table": {"Stack": "Stack::Stack(int)", "push": "Stack::push(int)"}, "note": "A name used before it is bound: an ERROR found mid-run, after setup, so teardown doesn't run."}
+{"fn": "Stack", "pargs": [10], "ctor": {"set": "s"}}
+{"obj": {"get": "nobody"}, "fn": "push", "pargs": [3]}

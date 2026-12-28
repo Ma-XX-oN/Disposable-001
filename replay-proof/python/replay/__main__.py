@@ -85,18 +85,16 @@ def main(argv):
     except Exception:  # pylint: disable=broad-except
       return write({'status': 'ERROR', 'reason': 'setup_failed',
                     'message': traceback.format_exc()})
-  error = None
   try:
     engine.run()
-  except replay_engine.RecordingError as e:
-    error = {'status': 'ERROR', 'reason': 'invalid_recording', 'message': str(e)}
+  except replay_engine.RecordingError as e:  # an ERROR: no teardown (REPLAY.md, `init`)
+    return write({'status': 'ERROR', 'reason': 'invalid_recording', 'message': str(e)})
   if init.get('teardown'):
     try:
       eval(init['teardown'], namespace)  # pylint: disable=eval-used
     except Exception:  # pylint: disable=broad-except
-      error = error or {'status': 'ERROR', 'reason': 'teardown_failed',
-                        'message': traceback.format_exc()}
-  return write(error or engine.result())
+      return write({'status': 'ERROR', 'reason': 'teardown_failed', 'message': traceback.format_exc()})
+  return write(engine.result())
 
 
 if __name__ == '__main__':

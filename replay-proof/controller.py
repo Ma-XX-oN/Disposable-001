@@ -31,40 +31,84 @@ def read_result(path):
   return result
 
 
+def has_checks(value):
+  """Whether a recording's records have a `check` anywhere."""
+  if isinstance(value, dict):
+    return 'check' in value or any(has_checks(v) for v in value.values())
+  if isinstance(value, list):
+    return any(has_checks(v) for v in value)
+  return False
+
+
+def validated(result, log):
+  """The result a command wrote, checked against how the last command exited."""
+  last = log[-1]
+  if result is None:
+    return {'status': 'ERROR', 'reason': 'no_valid_result',
+            'message': f'{last["step"]} exited {last["exit"]} without a valid result; '
+                       f'stderr: {last["stderr"][-800:]}'}
+  passed = last['step'].startswith('run') and last['exit'] == 0  # `run`, or `run without checks`
+  if (result['status'] == 'PASS') != passed:
+    return {'status': 'ERROR', 'reason': 'inconsistent_result',
+            'message': f'result {result["status"]} but {last["step"]} exited {last["exit"]}',
+            'reported': result}
+  return result
+
+
+def outcome(result):
+  """What the runs with and without check calls must agree on."""
+  return {k: result.get(k) for k in ('status', 'reason', 'interaction', 'call')}
+
+
 def run_view(root, recording, view, env=None):
-  """Run one view; return (validated result, command log)."""
+  """Run one view; return (validated result, command log).
+
+  When the recording has check calls and the run ends in a PASS, or in a
+  FAIL that isn't one of theirs, `run` is run again with REPLAY_CHECKS=0,
+  which makes Replay skip them. A check must not change what the code under
+  test sees, so if the two runs end differently, the result is FAIL
+  check_side_effect (REPLAY.md "Returned objects").
+  """
   root = os.path.abspath(root)
   recording = os.path.abspath(recording)
   with open(recording, encoding='utf-8') as f:
     config = json.loads(f.readline())
+    records = []
+    for line in f:
+      try:
+        records.append(json.loads(line))
+      except ValueError:
+        pass  # a malformed line is Replay's to report, as invalid_recording
   commands = config[view]
   cwd = os.path.join(root, commands.get('cwd', '.'))
   log = []
   with tempfile.TemporaryDirectory() as tmp:
     result_path = os.path.join(tmp, 'result.json')
     run_env = dict(env or os.environ, REPLAY_RECORDING=recording, REPLAY_RESULT=result_path)
-    for step in ('build', 'run'):
-      if step not in commands:
-        continue
+
+    def run(step, extra=None):
       if os.path.exists(result_path):
         os.remove(result_path)
-      proc = subprocess.run(commands[step], cwd=cwd, env=run_env, capture_output=True,
+      proc = subprocess.run(commands[step], cwd=cwd, env=dict(run_env, **(extra or {})), capture_output=True,
                             text=True, check=False)
-      log.append({'step': step, 'exit': proc.returncode,
+      log.append({'step': step if not extra else f'{step} without checks', 'exit': proc.returncode,
                   'stdout': proc.stdout[-4000:], 'stderr': proc.stderr[-4000:]})
-      if proc.returncode != 0:
+      return proc.returncode
+
+    for step in ('build', 'run'):
+      if step in commands and run(step) != 0:
         break
-    result = read_result(result_path)
-  last = log[-1]
-  if result is None:
-    return {'status': 'ERROR', 'reason': 'no_valid_result',
-            'message': f'{last["step"]} exited {last["exit"]} without a valid result; '
-                       f'stderr: {last["stderr"][-800:]}'}, log
-  passed = last['step'] == 'run' and last['exit'] == 0
-  if (result['status'] == 'PASS') != passed:
-    return {'status': 'ERROR', 'reason': 'inconsistent_result',
-            'message': f'result {result["status"]} but {last["step"]} exited {last["exit"]}',
-            'reported': result}, log
+    result = validated(read_result(result_path), log)
+    if (log[-1]['step'] == 'run' and has_checks(records) and result['status'] in ('PASS', 'FAIL')
+        and 'check' not in result):
+      run('run', {'REPLAY_CHECKS': '0'})
+      without = validated(read_result(result_path), log)
+      if outcome(without) != outcome(result):
+        where = result if result['status'] != 'PASS' else without
+        result = {'status': 'FAIL', 'reason': 'check_side_effect',
+                  'message': f'the runs with and without check calls end differently: with them '
+                             f'{outcome(result)}, without them {outcome(without)}',
+                  'interaction': where.get('interaction'), 'with_checks': result, 'without_checks': without}
   return result, log
 
 

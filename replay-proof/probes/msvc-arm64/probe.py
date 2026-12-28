@@ -69,9 +69,10 @@ def main():
     with open(os.path.join(work, listing), encoding='utf-8', errors='replace') as f:
       for fn in functions(f.read()):
         print(fn)
-  print('=== unwind.exe')
-  run = subprocess.run([os.path.join(work, 'unwind.exe')], capture_output=True, text=True, check=False)
-  print(run.stdout.rstrip() + f'\nexit {run.returncode}')
+  for variant in ([], ['zeroed']):
+    print('=== unwind.exe', *variant)
+    run = subprocess.run([os.path.join(work, 'unwind.exe'), *variant], capture_output=True, text=True, check=False)
+    print(run.stdout.rstrip() + f'\nexit {run.returncode:#x}')
   return 0
 
 

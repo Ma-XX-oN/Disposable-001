@@ -1,0 +1,7 @@
+{"surface": {"run": ["python", "-m", "replay", "--surface"]}, "implementation": {"run": ["python", "-m", "replay", "--implementation"]}, "imports": ["from stack import Stack", "from fixed_array import Array", "from init_proof import setup, teardown"], "init": {"setup": "setup()", "teardown": "teardown()"}, "note": "Replay's own top-level calls to functions other records name in calls: their wrappers let those calls through."}
+{"fn": "Stack.__init__", "pargs": [10], "ctor": {"set": "s"}, "calls": [{"fn": "Array.__init__", "pargs": [10], "ctor": {"set": "s.a"}}]}
+{"fn": "Array.__init__", "pargs": [4], "ctor": {"set": "b"}, "note": "Replay constructs an Array itself, whose constructor the Stack's names in calls"}
+{"obj": {"get": "b"}, "fn": "Array.set", "pargs": [0, 7], "note": "and calls set and get itself, which push and pop name in calls"}
+{"obj": {"get": "s"}, "fn": "Stack.push", "pargs": [3], "calls": [{"obj": {"get": "s.a"}, "fn": "Array.set", "pargs": [0, 3]}]}
+{"obj": {"get": "b"}, "fn": "Array.get", "pargs": [0], "result": 7}
+{"obj": {"get": "s"}, "fn": "Stack.pop", "result": {"obj": {"get": "s.a"}, "fn": "Array.get", "pargs": [0], "result": 3}}

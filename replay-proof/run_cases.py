@@ -31,7 +31,8 @@ MSVC = os.name == 'nt' and not os.environ.get('CXX')
 
 
 # name, code state, recording, view, expected fields ('a.b' looks inside),
-# and whether init's marker files must exist afterwards
+# and whether init's marker files must exist afterwards: True for both, or
+# 'no-teardown' for setup's alone, after an ERROR found mid-run
 PY_CASES = [
   ('1 surface, all written', 'written', 'stack', 'surface',
    {'status': 'PASS', 'verified': 5}, True),
@@ -305,7 +306,7 @@ PY_STAGE3B = [
 
 # Stage 3c: values made as the program would make them, named through the
 # recording's imports: a type of the code's own, `type` with `value` or
-# `pargs`, an exception of any type, `description`, `symbol` and `compare`
+# `pargs`, an exception of any type, `note`, `symbol` and `compare`
 # (operators, lists, in/out parameters, the self-check, a comparator); and,
 # since stage 3d, names inside values, a long double's own digits, the
 # self-check at playback, an in/out's way in by a compare of its own, and a
@@ -343,7 +344,7 @@ CPP_STAGE3C = [
   ('76 a value outside a range: the second call of the list fails', 'written', 'kinds-range-wrong', 'surface',
    {'status': 'FAIL', 'reason': 'result_mismatch', 'interaction': 2, 'compare': 2}, False),
   ('77 a value that fails its own compare, played back', 'kinds-skeleton', 'kinds-self-conflict', 'implementation',
-   {'status': 'ERROR', 'reason': 'invalid_recording'}, False),
+   {'status': 'ERROR', 'reason': 'invalid_recording'}, 'no-teardown'),
   ('77 a value that fails its own compare, called for real', 'written', 'kinds-self-conflict', 'implementation',
    {'status': 'PASS', 'played_back': 0}, False),
   ('78 a comparator of the code\'s own', 'written', 'kinds-comparator', 'surface', {'status': 'PASS'}, False),
@@ -441,11 +442,11 @@ CALLBACK_CASES = [
 # construction, and a std::unique_ptr with a deleter of its own, played back
 # from the function `from` names.
 SHOP_CASES = [
-  ('92 Shop surface', 'written', 'shop', 'surface', {'status': 'PASS', 'verified': 13}, True),
+  ('92 Shop surface', 'written', 'shop', 'surface', {'status': 'PASS', 'verified': 14}, True),
   ('93 Shop implementation, all written', 'written', 'shop', 'implementation',
-   {'status': 'PASS', 'verified': 39, 'real_calls': 26, 'played_back': 0}, True),
+   {'status': 'PASS', 'verified': 42, 'real_calls': 28, 'played_back': 0}, True),
   ('94 Shop implementation, its dependencies skeletons', 'shop-deps-skeleton', 'shop', 'implementation',
-   {'status': 'PASS', 'verified': 39, 'real_calls': 15, 'played_back': 11}, True),
+   {'status': 'PASS', 'verified': 42, 'real_calls': 15, 'played_back': 13}, True),
   ('95 Shop surface, its dependencies skeletons', 'shop-deps-skeleton', 'shop', 'surface',
    {'status': 'FAIL', 'reason': 'not_implemented', 'interaction': 3, 'actual.fn': Prefix('Part::value(')}, False),
   ('96 a new[] recorded as two new', 'written', 'shop-wrong-new', 'implementation',
@@ -463,8 +464,59 @@ PY_STAGE3D += CALLBACK_CASES[:3] + [
    {'status': 'FAIL', 'reason': 'not_implemented', 'interaction': 3, 'actual.fn': 'less'}, False),
 ] + CALLBACK_CASES[3:]
 
-CASES = {'python': PY_CASES + FAILURE_CASES + PY_STAGE2 + PY_STAGE3A + PY_STAGE3B + PY_STAGE3C + PY_STAGE3D,
-         'cpp': CPP_CASES + FAILURE_CASES + CPP_STAGE2 + CPP_STAGE3A + CPP_STAGE3B + CPP_STAGE3C + CPP_STAGE3D}
+# Stage 3e: no teardown after an ERROR found mid-run, and Replay's own
+# top-level calls to functions other records name in calls (both languages);
+# the rest of new[] is in the Shop's cases above.
+STAGE3E = [
+  ('99 a name used before it is bound: an ERROR mid-run, no teardown', 'written', 'stack-unbound', 'surface',
+   {'status': 'ERROR', 'reason': 'invalid_recording'}, 'no-teardown'),
+  ('100 Replay calls functions other records name in calls', 'written', 'stack-direct', 'implementation',
+   {'status': 'PASS', 'verified': 9, 'real_calls': 3, 'played_back': 0}, True),
+  ('101 a virtual function named by the override that runs', 'written', 'plan-virtual', 'implementation',
+   {'status': 'PASS', 'verified': 6, 'real_calls': 3, 'played_back': 0}, True),
+  ('102 the override a skeleton: played back', 'sides-skeleton', 'plan-virtual', 'implementation',
+   {'status': 'PASS', 'verified': 6, 'real_calls': 2, 'played_back': 1}, True),
+  ('108 a check that changes what the code sees: the runs with and without checks differ', 'check-changes', 'pool',
+   'surface', {'status': 'FAIL', 'reason': 'check_side_effect', 'interaction': 3, 'with_checks.reason': 'result_mismatch',
+               'without_checks.status': 'PASS'}, False),
+  ('109 a callable passed as a copy, its calls listed under the original', 'written', 'chooser-copy', 'implementation',
+   {'status': 'PASS', 'verified': 5, 'real_calls': 2, 'played_back': 0}, True),
+  ('110 the copied callable a skeleton: its calls played back', 'callbacks-skeleton', 'chooser-copy', 'implementation',
+   {'status': 'PASS', 'verified': 5, 'real_calls': 0, 'played_back': 2}, True),
+]
+CPP_STAGE3E = STAGE3E + [
+  ('103 the override a skeleton, at the surface', 'sides-skeleton', 'plan-virtual', 'surface',
+   {'status': 'FAIL', 'reason': 'not_implemented', 'interaction': 3, 'actual.fn': Prefix('Square::sides(')}, False),
+  ('104 Shelf surface: operators and templates', 'written', 'shelf', 'surface', {'status': 'PASS', 'verified': 8}, True),
+  ('105 Shelf implementation, all written', 'written', 'shelf', 'implementation',
+   {'status': 'PASS', 'verified': 17, 'real_calls': 9, 'played_back': 0}, True),
+  ('106 Shelf implementation, Slots\' operators and the templates not written', 'slots-skeleton', 'shelf',
+   'implementation', {'status': 'PASS', 'verified': 17, 'real_calls': 2, 'played_back': 7}, True),
+  ('107 Shelf surface, Slots\' operators not written', 'slots-skeleton', 'shelf', 'surface',
+   {'status': 'FAIL', 'reason': 'not_implemented', 'interaction': 2, 'actual.fn': Prefix('Slots::operator[](int)')},
+   False),
+  ('111 a record\'s own checks, surface', 'written', 'shelf-check', 'surface',
+   {'status': 'PASS', 'verified': 3, 'checks_run': 4}, True),
+  ('112 a record\'s own checks, implementation: peek\'s calls into Slots not listed', 'written', 'shelf-check',
+   'implementation', {'status': 'PASS', 'verified': 6, 'real_calls': 3, 'played_back': 0, 'checks_run': 4}, True),
+  ('113 a record\'s own check through a skeleton: skipped', 'slots-skeleton', 'shelf-check', 'implementation',
+   {'status': 'PASS', 'verified': 6, 'real_calls': 1, 'played_back': 2, 'checks_run': 3, 'checks_skipped': 1}, True),
+]
+PY_STAGE3E = STAGE3E + [
+  ('103 the override a skeleton, at the surface', 'sides-skeleton', 'plan-virtual', 'surface',
+   {'status': 'FAIL', 'reason': 'not_implemented', 'interaction': 3, 'actual.fn': 'Square.sides'}, False),
+  ('111 a record\'s own checks, surface', 'written', 'stack-check', 'surface',
+   {'status': 'PASS', 'verified': 3, 'checks_run': 4}, True),
+  ('112 a record\'s own checks, implementation: peek\'s calls into the Array not listed', 'written', 'stack-check',
+   'implementation', {'status': 'PASS', 'verified': 6, 'real_calls': 3, 'played_back': 0, 'checks_run': 4}, True),
+  ('113 a record\'s own check through a skeleton: skipped', 'array-skeleton', 'stack-check', 'implementation',
+   {'status': 'PASS', 'verified': 6, 'real_calls': 1, 'played_back': 2, 'checks_run': 3, 'checks_skipped': 1}, True),
+]
+
+CASES = {'python': PY_CASES + FAILURE_CASES + PY_STAGE2 + PY_STAGE3A + PY_STAGE3B + PY_STAGE3C + PY_STAGE3D
+                   + PY_STAGE3E,
+         'cpp': CPP_CASES + FAILURE_CASES + CPP_STAGE2 + CPP_STAGE3A + CPP_STAGE3B + CPP_STAGE3C + CPP_STAGE3D
+                + CPP_STAGE3E}
 
 
 def field(result, path):
@@ -511,9 +563,11 @@ def run_case(lang, case):
       if not ok:
         problems.append(f'{path}: expected {want!r}, got {got!r}')
     if markers:
-      for marker in ('setup.marker', 'teardown.marker'):
-        if not os.path.exists(os.path.join(root, marker)):
-          problems.append(f'{marker} missing: init did not run')
+      for marker, wanted in (('setup.marker', True), ('teardown.marker', markers is True)):
+        present = os.path.exists(os.path.join(root, marker))
+        if present != wanted:
+          problems.append(f'{marker} missing: init did not run' if wanted else
+                          f'{marker} present: teardown ran after an ERROR')
     return {'case': name, 'state': state, 'recording': recording, 'view': view,
             'ok': not problems, 'problems': problems, 'result': result, 'log': log}
   finally:

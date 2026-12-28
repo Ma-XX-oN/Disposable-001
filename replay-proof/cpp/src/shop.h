@@ -79,12 +79,26 @@ struct ConnDeleter {
 /** The function that makes objects for ConnDeleter: written with the skeleton, as a constructor is. */
 std::unique_ptr<Conn, ConnDeleter> make_conn(const std::string& name);
 
+/** A Conn freed by a function, which counts how many it has freed. */
+using FreedConn = std::unique_ptr<Conn, void (*)(Conn*)>;
+
+/** Frees a Conn: a deleter that is a function. */
+void free_conn(Conn* c);
+
+/** How many Conns free_conn has freed. */
+extern int conns_freed;
+
+/** The function that makes objects for free_conn: written with the skeleton, as a constructor is. */
+FreedConn make_fconn(const std::string& name);
+
 /** Opens connections. */
 class Pool2 {
  public:
   Pool2();
   /** @return A new connection named name. */
   std::unique_ptr<Conn, ConnDeleter> open(const std::string& name) const;
+  /** @return A new connection named name, which free_conn frees. */
+  FreedConn open_plain(const std::string& name) const;
 };
 
 /** Makes parts, and uses a connection. */
@@ -106,6 +120,8 @@ class Shop {
   int local() const;
   /** @return 100 times the Conns its deleter freed, plus the name's length. */
   int connect() const;
+  /** @return 100 times the Conns free_conn freed, plus the name's length. */
+  int connect_plain() const;
   /** @return The sum of the values of two Tagged made by one `new[]`, which keeps a count before them. */
   int cookied() const;
   /** @return The sum of the values of two Plain made by `new Plain[2]`, each by its default constructor. */

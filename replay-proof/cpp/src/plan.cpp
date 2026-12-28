@@ -14,7 +14,8 @@ long long Plan::total() const {
 
 int Plan::label() const {
   std::unique_ptr<Shape> s = geo_.make();
-  return s->sides() * 10 + s->id();
+  int sides = s->sides();  // first: the order of a sum's operands is unspecified
+  return sides * 10 + s->id();
 }
 
 int Plan::borrowed() const { return geo_.borrow().sides(); }

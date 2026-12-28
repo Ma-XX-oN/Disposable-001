@@ -56,9 +56,20 @@ std::unique_ptr<Conn, ConnDeleter> make_conn(const std::string& name) {
   return std::unique_ptr<Conn, ConnDeleter>(new Conn(name));
 }
 
+int conns_freed = 0;
+
+void free_conn(Conn* c) {
+  ++conns_freed;
+  delete c;
+}
+
+FreedConn make_fconn(const std::string& name) { return FreedConn(new Conn(name), &free_conn); }
+
 Pool2::Pool2() = default;
 
 std::unique_ptr<Conn, ConnDeleter> Pool2::open(const std::string&) const { replay_not_implemented(); }
+
+FreedConn Pool2::open_plain(const std::string&) const { replay_not_implemented(); }
 
 Shop::Shop(const Pool2& pool) : pool_(pool) {}
 
@@ -110,6 +121,16 @@ int Shop::connect() const {
     length = static_cast<int>(c->name().size());
   }
   return (ConnDeleter::deleted - before) * 100 + length;
+}
+
+int Shop::connect_plain() const {
+  int before = conns_freed;
+  int length = 0;
+  {
+    FreedConn c = pool_.open_plain("db22");
+    length = static_cast<int>(c->name().size());
+  }
+  return (conns_freed - before) * 100 + length;
 }
 
 int Shop::cookied() const {

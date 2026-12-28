@@ -1,9 +1,11 @@
 // Does MSVC's longjmp on arm64 unwind, running the destructors of the frames
-// it leaves? Once as setjmp left the jump buffer, once with its Frame zeroed,
-// as Replay's handler does on x64.
+// it leaves? `unwind` leaves the jump buffer as setjmp left it; `unwind
+// zeroed` zeroes its Frame first, as Replay's handler does on x64. Each runs
+// in a process of its own, since an unwind can crash it.
 #include <setjmp.h>
 
 #include <cstdio>
+#include <cstring>
 
 static jmp_buf env;
 
@@ -25,12 +27,11 @@ __declspec(noinline) void middle(bool zero) {
   jump();
 }
 
-int main() {
-  std::puts("Frame as setjmp left it:");
-  if (setjmp(env) == 0) middle(false);
-  std::puts("  back");
-  std::puts("Frame zeroed:");
-  if (setjmp(env) == 0) middle(true);
+int main(int argc, char** argv) {
+  std::setvbuf(stdout, nullptr, _IONBF, 0);  // nothing lost if it crashes
+  bool zero = argc > 1 && std::strcmp(argv[1], "zeroed") == 0;
+  std::puts(zero ? "Frame zeroed:" : "Frame as setjmp left it:");
+  if (setjmp(env) == 0) middle(zero);
   std::puts("  back");
   return 0;
 }

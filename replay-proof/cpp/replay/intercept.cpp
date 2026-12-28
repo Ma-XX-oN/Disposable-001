@@ -1,7 +1,8 @@
 // The implementation view's interception (REPLAY.md "Playback"): frida-gum
-// trampolines on every function the generated map marks as hooked.  Methods
-// are found by the code address in their pointer to member; constructors,
-// which have no address, by their identifier among the executable's symbols.
+// trampolines on every function the generated map marks as hooked. Free
+// functions are found by their pointer; member functions, whose pointer to
+// member holds no code address when they're virtual, and constructors, which
+// have no address, by their identifier among the executable's symbols.
 
 #include <cstring>
 #include <string>
@@ -336,11 +337,22 @@ std::string install_hooks(const SymbolMap& map) {
   for (const Entry& e : map.entries) {
     if (!e.hooked) continue;
     if (!e.ctor) {
+      void* target = e.target;
+      if (!e.free && e.params) {  // a member function the recording names: by its symbol, virtual or not
+        std::string symbol = method_symbol(e.id, *e.params, e.method_const);
+        std::vector<void*> found = functions_named(symbol);
+        if (found.size() != 1) {
+          failures += e.id + ": found " + std::to_string(found.size()) + " function symbols named " + symbol + "; ";
+          continue;
+        }
+        target = found[0];
+        name_function(target, e.id);
+      }
       bool seen = false;
-      for (void* t : done) seen = seen || t == e.target;
+      for (void* t : done) seen = seen || t == target;
       if (seen) continue;
-      done.push_back(e.target);
-      GumReplaceReturn r = gum_interceptor_replace(interceptor, e.target, e.replacement, e.original, nullptr);
+      done.push_back(target);
+      GumReplaceReturn r = gum_interceptor_replace(interceptor, target, e.replacement, e.original, nullptr);
       if (r != GUM_REPLACE_OK) failures += e.id + ": " + replace_text(r) + "; ";
       continue;
     }
@@ -424,27 +436,30 @@ int made_by_new(const void* self, void* const* ctors, std::size_t n) {
   return 0;
 }
 
-const void* return_slot(bool member) {
+const void* return_slot(bool member, bool plain) {
   GumInvocationContext* ic = gum_interceptor_get_current_invocation();
   if (!ic) return nullptr;
   const GumCpuContext* cpu = ic->cpu_context;  // the registers as the call arrived
+  (void)member, (void)plain;
 #if defined(__x86_64__) || defined(_M_X64)
 #if defined(_MSC_VER)
   // A member function: `this` in rcx, the pointer second; a free function: the pointer first.
   return reinterpret_cast<const void*>(member ? cpu->rdx : cpu->rcx);
 #elif defined(_WIN32)
-  (void)member;
   return reinterpret_cast<const void*>(cpu->rcx);  // MinGW: the pointer comes first, before `this`
 #else
-  (void)member;
   return reinterpret_cast<const void*>(cpu->rdi);  // System V: the pointer comes first, before `this`
 #endif
+#elif defined(_M_ARM64)
+  // MSVC on arm64, measured: a member function's pointer comes in x1, after
+  // `this`; a free function's in x8 for a plain aggregate, as AAPCS64 has it,
+  // and in x0, before the arguments, for any other class.
+  if (member) return reinterpret_cast<const void*>(cpu->x[1]);
+  return reinterpret_cast<const void*>(plain ? cpu->x[8] : cpu->x[0]);
 #elif defined(__aarch64__)
-  (void)member;
   return reinterpret_cast<const void*>(cpu->x[8]);  // AAPCS64: the indirect result register
 #else
-  (void)member;
-  return nullptr;  // untested ABI (Windows on arm64 passes it elsewhere for a member function): bound at first use
+  return nullptr;  // an untested ABI: bound at first use
 #endif
 }
 

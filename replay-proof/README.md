@@ -77,7 +77,7 @@ Stage 3c covers a Recorder on Kinds, and changes how every recording works:
   [...]}` as `T(*pargs)`, for any type the imports make visible;
 - an exception of any type, including a C++ one that isn't a
   `std::exception`;
-- `description`, which Replay ignores.
+- `note` (called `description` until stage 3e), which Replay ignores.
 
 Stage 3d, part 1a, covers a Plan on a Geo:
 
@@ -150,17 +150,42 @@ Stage 3d, part 4, follows three decisions of 2026-12-28:
   ERROR (case 61). A value a `compare` or `epsilon` checks still binds the
   run's own value, which may differ from the recorded one.
 
-Stage 3e adds the rest of `new[]` to the Shop (C++, cases 92 to 94):
+Stage 3e covers what stage 3d left, and the user's decisions of 2026-12-28:
 
-- `new Tagged[2]{...}`, whose element type has a destructor of its own, so
-  the allocation keeps a count before the elements;
-- `new Plain[2]`, each element made by its default constructor: GCC and
-  Clang call it from the code under test, MSVC from its runtime's vector
-  constructor iterator, given the elements and the constructor. Replay
-  listens to the iterators too, and takes an element their call constructs
-  for a `new[]`'s when the iterator was called from the frame that called the
-  `operator new[]`;
-- a class's own `operator new[]`, and an aligned one (`new Wide[2]{...}`).
+- the rest of `new[]` (C++, Shop, cases 92 to 94): `new Tagged[2]{...}`,
+  whose element type has a destructor of its own, so the allocation keeps a
+  count before the elements; `new Plain[2]`, each element made by its
+  default constructor, which GCC and Clang call from the code under test and
+  MSVC from its runtime's vector constructor iterator (Replay listens to the
+  iterators too, and takes an element their call constructs for a `new[]`'s
+  when the iterator was called from the frame that called the `operator
+  new[]`); a class's own `operator new[]`, and an aligned one;
+- a `std::unique_ptr` whose deleter is a function, played back from `from`
+  (C++, Shop);
+- no `teardown` after an ERROR found mid-run (case 99);
+- Replay's own top-level calls to functions other records name in `calls`,
+  which their hooks let through, while the calls made inside them are
+  matched (case 100);
+- a virtual function, named by the override that runs, found by its symbol:
+  every hooked C++ member function is now found by symbol, since a pointer
+  to a virtual one holds a vtable offset or a thunk's address (cases 101 to
+  103);
+- identifiers with operators, a conversion function, a class template and a
+  function template (C++, Shelf on Slots, cases 104 to 107);
+- a check that changes what the code under test sees: the controller runs a
+  recording that has check calls again with `REPLAY_CHECKS=0`, and runs that
+  end differently are FAIL `check_side_effect` (case 108);
+- a callable passed by value, `{"copy": "cmp"}`, whose calls on its copy the
+  recording lists under `cmp` (cases 109 and 110);
+- a record's own `check`, made once its call has returned, on any name: the
+  user's Stack example, on the C++ Shelf and the Python Stack, whose `peek`
+  reads through a dependency without the recording listing those calls, and
+  is skipped while that dependency is a skeleton (cases 111 to 113);
+- `note` in place of `description`;
+- Windows on arm64 (a `windows-11-arm` job), with a probe of MSVC's arm64
+  ABI (`probes/msvc-arm64/`): a member function's hidden return pointer in
+  `x1`, a free function's in `x8` or `x0`, and the signal's `longjmp` with
+  its `Frame` zeroed.
 
 MinGW: every case builds and runs with MSYS2's MinGW-w64 GCC and Clang, in
 CI (a `windows-latest` job each) and locally. Put `C:\msys64\mingw64\bin`
@@ -294,5 +319,20 @@ view:
 | 96 | written | shop-wrong-new | implementation | C++ only: FAIL `call_mismatch`, interaction 3, call 1: a `new[]` where the recording says `new` |
 | 97 | shop-deps-skeleton | shop-no-from | implementation | C++ only: ERROR `invalid_recording`: a deleter of its own played back with no `from` |
 | 98 | inout-wrong | recorder | implementation | FAIL `argument_mismatch`: C++ interaction 28, Python 13, call 1: an in/out parameter's way in fails its own `compare` |
+| 99 | written | stack-unbound | surface | ERROR `invalid_recording`: a name used before it's bound, found mid-run; setup ran, teardown didn't |
+| 100 | written | stack-direct | implementation | PASS: Replay's own calls to functions other records name in `calls` |
+| 101 | written | plan-virtual | implementation | PASS: a virtual function named by the override that runs |
+| 102 | sides-skeleton | plan-virtual | implementation | PASS, the override played back |
+| 103 | sides-skeleton | plan-virtual | surface | FAIL `not_implemented`, interaction 3, `actual.fn` the override |
+| 104 | written | shelf | surface | C++ only: PASS: operators and templates in identifiers |
+| 105 | written | shelf | implementation | C++ only: PASS, every call real |
+| 106 | slots-skeleton | shelf | implementation | C++ only: PASS, the operators and the templates' functions played back |
+| 107 | slots-skeleton | shelf | surface | C++ only: FAIL `not_implemented`, interaction 2, `actual.fn` `Slots::operator[](int)` |
+| 108 | check-changes | pool | surface | FAIL `check_side_effect`, interaction 3: with checks a `result_mismatch`, without them a PASS |
+| 109 | written | chooser-copy | implementation | PASS: a callable passed as a copy, its calls listed under the original |
+| 110 | callbacks-skeleton | chooser-copy | implementation | PASS, those calls played back |
+| 111 | written | shelf-check (C++), stack-check (Python) | surface | PASS: a record's own checks, 4 run |
+| 112 | written | shelf-check, stack-check | implementation | PASS: `peek`'s calls into its dependency aren't listed |
+| 113 | slots-skeleton (C++), array-skeleton (Python) | shelf-check, stack-check | implementation | PASS: the check through the skeleton skipped (3 run, 1 skipped) |
 
 Run one language: `python run_cases.py <python|cpp>`.

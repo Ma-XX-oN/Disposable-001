@@ -55,12 +55,12 @@ class RecordingError(BaseException):
   """
 
 
-def without_descriptions(value):
-  """A recording value with every `description` removed: free text Replay ignores."""
+def without_notes(value):
+  """A recording value with every `note` removed: free text Replay ignores."""
   if isinstance(value, dict):
-    return {k: without_descriptions(v) for k, v in value.items() if k != 'description'}
+    return {k: without_notes(v) for k, v in value.items() if k != 'note'}
   if isinstance(value, list):
-    return [without_descriptions(v) for v in value]
+    return [without_notes(v) for v in value]
   return value
 
 
@@ -71,7 +71,7 @@ def load_recording(path):
     for number, line in enumerate(f, 1):
       if line.strip():
         try:
-          records.append(without_descriptions(json.loads(line)))
+          records.append(without_notes(json.loads(line)))
         except json.JSONDecodeError as e:
           raise RecordingError(f'recording line {number}, column {e.colno}: {e.msg}') from e
   if not records:
@@ -246,6 +246,8 @@ class Engine:
     self.checks_skipped = 0   # check calls that raised the not-implemented signal
     self.depth = 0            # > 0 while an intercepted function's own code runs
     self.internal = False     # True while Replay itself calls the code (check calls)
+    self.own = None           # (owner, attribute) of the top-level call Replay is making, until its wrapper
+    self.copies_made = {}     # name -> the copy a top-level {"copy": name} argument made in this record
     self.top = None           # index of the running top-level record
     self.expected = []        # its calls, then a result written as a call
     self.cursor = 0           # next entry of self.expected
@@ -550,7 +552,9 @@ class Engine:
     if isinstance(form, dict) and 'get' in form:
       return self.get(form['get'])
     if isinstance(form, dict) and 'copy' in form:  # a copy of a bound object, the harness's own
-      return copy.copy(self.get(form['copy']))
+      made = copy.copy(self.get(form['copy']))
+      self.copies_made[form['copy']] = made  # calls on it are listed under the name (REPLAY.md "Names")
+      return made
     if isinstance(form, dict) and 'set' in form:  # out or in/out: a container the function fills
       if 'value' in form:
         return self.build_value(form, 'value')
@@ -655,11 +659,14 @@ class Engine:
     self.copies.append((name, source, call))
 
   def run_checks(self, form, subject, call):
-    """A real result's `check` calls, on the object it returned (REPLAY.md "Returned objects").
+    """`check` calls: a real result's, on the object it returned (REPLAY.md "Returned objects"), or a
+    top-level record's own, on any bound name, with no subject.
 
     In Python the returned object is the named one (`set`), or the one the
     code copies afterwards (`copy`), so calls on the name go to it.
     """
+    if os.environ.get('REPLAY_CHECKS') == '0':
+      return  # the controller's second run, which shows whether a check changed what the code sees
     name = form.get('set', form.get('copy'))
     for k, chk in enumerate(form.get('check', []), 1):
       obj_name = chk.get('obj', {}).get('get')
@@ -762,6 +769,9 @@ class Engine:
       return original(*args, **kwargs) if obj is FREE else original(obj, *args, **kwargs)
     if self.depth > 0 or self.top is None or self.internal:
       return invoke()   # an API's inside, init's calls, or a check
+    if self.own is not None and self.resolve(fid) == self.own:
+      self.own = None   # Replay's own top-level call: the calls made inside it are matched as usual
+      return invoke()
     index = self.cursor
     label = 'result' if index == self.result_call else index + 1
     actual = {'fn': fid, 'pargs': [jsonable(a) for a in args]}
@@ -775,7 +785,8 @@ class Engine:
     if obj is FREE:
       if 'obj' in exp:
         raise RecordingError(f'{fid} is a free function: it takes no obj')
-    elif not ctor and not self.matches(exp.get('obj', {}), obj):
+    elif not ctor and not self.matches(exp.get('obj', {}), obj) \
+        and self.copies_made.get(exp.get('obj', {}).get('get')) is not obj:  # or the copy made of it
       self.fail('receiver_mismatch', f'{fid} was called on another object', label,
                 exp, actual)
     want = exp.get('pargs', [])
@@ -844,6 +855,7 @@ class Engine:
     self.cursor = 0
     self.members = []
     self.copies = []
+    self.copies_made = {}
     owner, attr = self.resolve(rec['fn'])
     free = isinstance(owner, types.ModuleType)
     if free and 'obj' in rec:
@@ -852,6 +864,7 @@ class Engine:
     kwargs = {k: self.argument(v) for k, v in rec.get('nargs', {}).items()}
     raised = None
     actual = None
+    self.own = (owner, attr)
     try:
       if attr == '__init__':
         obj = owner(*args, **kwargs)
@@ -871,6 +884,8 @@ class Engine:
         self.fail('unexpected_exception', f'{rec["fn"]} raised {type(e).__name__}: {e}',
                   None, rec, {'exception': type(e).__name__})
       raised = e
+    finally:
+      self.own = None
     if self.cursor < len(self.expected):
       missing = self.expected[self.cursor]
       label = 'result' if self.cursor == self.result_call else self.cursor + 1
@@ -913,6 +928,7 @@ class Engine:
         self.fail('copy_mismatch', f'{name} is the object the call returned, not a copy of it',
                   label, {'copy': name}, None, [])
       self.confirmed += 1
+    self.run_checks(rec, None, None)  # the record's own checks, on any bound name, now the call has returned
     self.verified += 1
     self.top = None
 

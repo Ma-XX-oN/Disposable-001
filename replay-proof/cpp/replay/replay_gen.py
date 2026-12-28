@@ -32,7 +32,7 @@ The header holds, in order:
 - in the implementation view, replay::assignments and replay::copy_constructors
   for results and arguments copied or moved into a name.
 
-Numbers keep the text the recording writes them in. `description` is ignored.
+Numbers keep the text the recording writes them in. `note` is ignored.
 Exits 2 with a message on stderr if the recording is invalid.
 """
 
@@ -40,8 +40,10 @@ import json
 import re
 import sys
 
-QUALIFIED_NAME = re.compile(r'^(?:(?P<cls>[A-Za-z_]\w*(?:::[A-Za-z_]\w*)*)::)?'
-                            r'(?P<name>~?[A-Za-z_]\w*|operator\(\))$')
+IDENTIFIER = re.compile(r'[A-Za-z_]\w*')
+OPERATOR = re.compile(r'operator\s*(?:\(\)|\[\]|new\s*\[\]|delete\s*\[\]|new|delete|->\*|->|<=>|<<=|>>=|<<|>>|<=|>=|==|!=|'
+                      r'&&|\|\||\+\+|--|[-+*/%^&|]=|[-+*/%^&|~!=<>,]|""\s*_\w+)')
+CONVERSION = re.compile(r'operator\s+[A-Za-z_:][^()]*')
 INCLUDE = re.compile(r'^#include\s*(?:"[^"\n]+"|<[^>\n]+>)$')
 FORM_KEYS = ('set', 'get', 'copy', 'move', 'fn', 'obj')
 FLOATS = ('float', 'double', 'long double')
@@ -55,11 +57,11 @@ class Num(str):
   """A JSON number, kept as the text the recording writes it in."""
 
 
-def without_descriptions(value):
+def without_notes(value):
   if isinstance(value, dict):
-    return {k: without_descriptions(v) for k, v in value.items() if k != 'description'}
+    return {k: without_notes(v) for k, v in value.items() if k != 'note'}
   if isinstance(value, list):
-    return [without_descriptions(v) for v in value]
+    return [without_notes(v) for v in value]
   return value
 
 
@@ -91,9 +93,65 @@ def split_call(text):
   return None
 
 
+def templated(text):
+  """Whether text is an identifier, with template arguments or not, as in `Box` or `Box<std::pair<int, int>>`."""
+  m = IDENTIFIER.match(text)
+  if not m:
+    return False
+  rest, depth = text[m.end():], 0
+  if not rest:
+    return True
+  if rest[0] != '<' or rest[-1] != '>':
+    return False
+  for ch in rest:
+    depth += {'<': 1, '>': -1}.get(ch, 0)
+    if depth < 0:
+      return False
+  return depth == 0
+
+
+def scopes(text):
+  """text split at its `::`, outside template arguments."""
+  parts, depth, start, i = [], 0, 0, 0
+  while i < len(text):
+    if text[i] == '<':
+      depth += 1
+    elif text[i] == '>':
+      depth -= 1
+    elif depth == 0 and text.startswith('::', i):
+      parts.append(text[start:i])
+      i += 2
+      start = i
+      continue
+    i += 1
+  return parts + [text[start:]]
+
+
+def split_name(text):
+  """(class or namespace, name) of a function's qualified name, or None. The name is an identifier, with
+  template arguments or not (`max<int>`), a destructor, an operator (`operator[]`) or a conversion
+  function (`operator bool`); each scope is an identifier, with template arguments or not (`Box<int>`)."""
+  m = re.match(r'^(?:(?P<cls>.*)::)?(?P<op>operator(?!\w).*)$', text)
+  if m:
+    name = m['op']
+    if not (OPERATOR.fullmatch(name) or CONVERSION.fullmatch(name)):
+      return None
+    cls = m['cls'] or ''
+  else:
+    *outer, name = scopes(text)
+    cls = '::'.join(outer)
+    if not (templated(name) or (name.startswith('~') and IDENTIFIER.fullmatch(name[1:]))):
+      return None
+  if cls and not all(templated(part) for part in scopes(cls)):
+    return None
+  return cls, name
+
+
 def parse(identifier):
   """A function identifier: a member (`C::f(int) const`), a constructor, a free function (`f(int)`,
-  `ns::f(int)`) or a static member, the last two alike, or a call operator (`C::operator()(int)`)."""
+  `ns::f(int)`) or a static member, the last two alike; any of them an operator (`C::operator[](int)`) or a
+  conversion function (`C::operator bool() const`), and with template arguments (`Box<int>::get() const`,
+  `biggest<int>(int, int)`)."""
   for prefix, key in (('new[] ', 'new_array_id'), ('new ', 'new_id')):
     if identifier.startswith(prefix):  # a `new` expression: the same constructor, told apart at run time
       f = parse(identifier[len(prefix):])
@@ -105,12 +163,13 @@ def parse(identifier):
   if text.endswith(' const'):
     text, const = text[:-len(' const')].rstrip(), True
   call = split_call(text)
-  m = QUALIFIED_NAME.match(call[0]) if call else None
-  if not m:
+  names = split_name(call[0]) if call else None
+  if not names:
     raise Invalid(f'{identifier!r} is not a C++ function identifier this proof handles')
-  cls = m['cls'] or ''
-  return {'id': identifier, 'cls': cls, 'name': m['name'], 'params': split_params(call[1]),
-          'const': const, 'ctor': bool(cls) and m['name'] == cls.split('::')[-1]}
+  cls, name = names
+  # A constructor is named after its class, without the class's template arguments: Box<int>::Box.
+  ctor = bool(cls) and name == scopes(cls)[-1].split('<', 1)[0]
+  return {'id': identifier, 'cls': cls, 'name': name, 'params': split_params(call[1]), 'const': const, 'ctor': ctor}
 
 
 def pointer(f):
@@ -408,7 +467,7 @@ def generate(recording, view):
     for number_, line in enumerate(fh, 1):
       if line.strip():
         try:
-          lines.append(without_descriptions(json.loads(line, parse_int=Num, parse_float=Num)))
+          lines.append(without_notes(json.loads(line, parse_int=Num, parse_float=Num)))
         except json.JSONDecodeError as e:
           raise Invalid(f'recording line {number_}, column {e.colno}: {e.msg}') from e
   config, records = lines[0], lines[1:]
@@ -524,6 +583,14 @@ def generate(recording, view):
     call_values({key: v for key, v in rec.items() if not (key == 'result' and result_is_call)}, f, base, False)
     if result_is_call and not implementation:  # the surface view takes that call's result as the value
       result_values(result.get('result'), f, base, False)
+    for j, chk in enumerate(rec.get('check', [])):  # the record's own checks, after the call: r<k>Rk<j>
+      g = parse(full(chk['fn']))
+      checked[g['id']] = g
+      cbase = f'{base}Rk{j}'
+      for n, a in enumerate(chk.get('pargs', [])):
+        if is_value_form(a):
+          add_value(f'{cbase}.a{n}', arg_type(g, n), a, True, False)
+      result_values(chk.get('result'), g, cbase, False)
     parts(rec, False)
     if not implementation:
       continue

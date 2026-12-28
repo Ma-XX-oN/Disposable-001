@@ -1,4 +1,4 @@
 {"surface": {"build": ["python", "build.py", "surface"], "run": ["python", "run.py", "surface"]}, "implementation": {"build": ["python", "build.py", "implementation"], "run": ["python", "run.py", "implementation"]}, "imports": ["#include \"shop.h\""]}
 {"fn": "Pool2::Pool2()", "ctor": {"set": "pool"}}
 {"fn": "Shop::Shop(const Pool2&)", "pargs": [{"get": "pool"}], "ctor": {"set": "s"}}
-{"obj": {"get": "s"}, "fn": "Shop::connect() const", "result": 103, "description": "a deleter of its own, and no from", "calls": [{"obj": {"get": "pool"}, "fn": "Pool2::open(const std::string&) const", "pargs": ["db1"], "result": {"set": "c"}}, {"obj": {"get": "c"}, "fn": "Conn::name() const", "result": "db1"}]}
+{"obj": {"get": "s"}, "fn": "Shop::connect() const", "result": 103, "note": "a deleter of its own, and no from", "calls": [{"obj": {"get": "pool"}, "fn": "Pool2::open(const std::string&) const", "pargs": ["db1"], "result": {"set": "c"}}, {"obj": {"get": "c"}, "fn": "Conn::name() const", "result": "db1"}]}

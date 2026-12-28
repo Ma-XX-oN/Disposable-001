@@ -17,6 +17,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <map>
 #include <stdexcept>
@@ -90,6 +91,13 @@ struct State {
   void* signal_where = nullptr;
   std::function<void()> teardown;
   bool in_init = false;  // Replay's own calls (init, checks, building): hooks pass them through
+  // The top-level call Replay is making, until its function's hook, if it has
+  // one, is reached: that one call isn't the code under test's, so the hook
+  // passes it through, and the calls made inside it are matched as usual.
+  const char* own_call = nullptr;
+  // The copies a top-level {"copy": name} argument made, by name: the code
+  // under test calls its copy, which the recording lists under the name.
+  std::map<std::string, const void*> copy_aliases;
 };
 
 State& st() {
@@ -115,13 +123,13 @@ std::string path_of(int top, int call) {
 
 std::string at(const std::string& base, const char* what, size_t index) { return base + what + std::to_string(index); }
 
-/** Removes every `description`: free text Replay ignores (REPLAY.md "JSONL recording format"). */
-void strip_descriptions(Json& j) {
+/** Removes every `note`: free text Replay ignores (REPLAY.md "JSONL recording format"). */
+void strip_notes(Json& j) {
   if (j.kind == Json::Object) {
-    j.o.erase("description");
-    for (auto& kv : j.o) strip_descriptions(kv.second);
+    j.o.erase("note");
+    for (auto& kv : j.o) strip_notes(kv.second);
   } else if (j.kind == Json::Array) {
-    for (Json& e : j.a) strip_descriptions(e);
+    for (Json& e : j.a) strip_notes(e);
   }
 }
 
@@ -371,10 +379,18 @@ Args call_args(const Json& forms, const std::string& base) {
 
 void check_result(const Json* form, const Ret& actual, const Json& call, const std::string& base);
 
-/** A real result's `check` calls, on the object it returned or on its name (REPLAY.md "Returned objects"). */
+/**
+ * `check` calls: a real result's, on the object it returned or on its name
+ * (REPLAY.md "Returned objects"), or a record's own, on any bound name, with
+ * no `subject`.
+ */
 void run_checks(const Json& form, const void* subject, const std::string& name, const Json& call,
                 const std::string& base) {
   State& s = st();
+  // The controller's second run, without check calls, shows whether one of
+  // them changed what the code under test sees (REPLAY.md "Returned objects").
+  const char* checks = std::getenv("REPLAY_CHECKS");
+  if (checks && std::strcmp(checks, "0") == 0) return;
   size_t k = 0;
   for (const Json& chk : form["check"].a) {
     std::string path = at(base, "k", k++);
@@ -551,15 +567,16 @@ void on_signal(void* where) {
     std::fputs("replay: the not-implemented signal reached no hook or harness\n", stderr);
     std::abort();
   }
-#if defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))
+#if defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__) || defined(_M_ARM64))
   // On x64 Windows MSVC's longjmp unwinds like an exception, running the
   // destructors of the frames it leaves, such as a skeleton's by-value
   // argument, or not, depending on the exception model and on noexcept. With
   // the buffer's Frame zeroed it restores the registers without unwinding, as
   // on every other ABI, so the jump never runs them (REPLAY.md "C++ objects
-  // and constructors", the not-implemented signal). MinGW's setjmp passes a
-  // frame too, though its longjmp ran no destructors either way when
-  // measured; Frame is zeroed there as well.
+  // and constructors", the not-implemented signal). On arm64 its unwind
+  // through the hooks' frames crashed (STATUS_BAD_FUNCTION_TABLE). MinGW's
+  // setjmp passes a frame too, though its longjmp ran no destructors either
+  // way when measured; Frame is zeroed there as well.
   reinterpret_cast<_JUMP_BUFFER*>(&s.envs.back()->buf)->Frame = 0;
 #endif
   std::longjmp(s.envs.back()->buf, 1);
@@ -577,6 +594,7 @@ void run_record(int index) {
   s.cursor = 0;
   s.members.clear();
   s.constructions.clear();
+  s.copy_aliases.clear();
   const Json& result_form = rec["result"];
   bool result_call = result_form.has("fn");
   if (kImplementation) {
@@ -596,6 +614,7 @@ void run_record(int index) {
   save_gum(&env);
   push_env(&env);
   if (setjmp(env.buf) == 0) {
+    s.own_call = e.id.c_str();
     try {
       if (e.ctor) {
         obj = e.construct(args, err);
@@ -611,6 +630,7 @@ void run_record(int index) {
     } catch (...) {
       thrown = std::current_exception();
     }
+    s.own_call = nullptr;
     pop_env();
     if (thrown && !rec.has("exception")) {
       Json a = Json::object();
@@ -618,6 +638,7 @@ void run_record(int index) {
       fail("unexpected_exception", e.id + " threw: " + describe(thrown), Json(), nullptr, &a, Json::array());
     }
   } else {
+    s.own_call = nullptr;
     pop_env();
     restore_gum(&env);
     // The signal's address is the return address of the call to
@@ -693,6 +714,9 @@ void run_record(int index) {
       fail("member_mismatch", name + " is not the object " + bound.second, Json(), &want, nullptr, Json::array());
     }
   }
+  // The record's own checks, on any bound name, now the call has returned
+  // (REPLAY.md "JSONL recording format"); their values' paths are r<k>Rk<j>.
+  run_checks(rec, nullptr, "", Json(), base + "R");
   ++s.verified;
   s.top = -1;
 }
@@ -702,6 +726,7 @@ void check_names(const Json& rec) {
   entry_for(rec["fn"].s);
   const Json& result = rec["result"];
   for (const Json& chk : result["check"].a) entry_for(chk["fn"].s);
+  for (const Json& chk : rec["check"].a) entry_for(chk["fn"].s);
   if (!kImplementation) return;  // the surface view makes only the top-level calls
   for (const Json& c : rec["calls"].a) check_names(c);
   if (result.has("fn")) check_names(result);
@@ -791,6 +816,25 @@ Internal::~Internal() { st().in_init = previous_; }
 
 void keep(std::unique_ptr<SlotBase> slot) { st().kept.push_back(std::move(slot)); }
 
+/**
+ * Whether `self` stands for `name` as the copy a top-level {"copy": name}
+ * argument made, which the code under test calls in its place (REPLAY.md
+ * "Names"). The copy's address isn't known before its first call, since a
+ * type copied byte for byte has no constructor to hook, so the receiver of
+ * the first call listed under the name is bound to it for the record.
+ */
+bool copy_of(const std::string& name, const void* self) {
+  State& s = st();
+  bool copied = false;
+  for (const Json& a : s.records[static_cast<size_t>(s.top)]["pargs"].a)
+    copied = copied || (a.kind == Json::Object && a.has("copy") && a["copy"].s == name);
+  if (!copied) return false;
+  auto it = s.copy_aliases.find(name);
+  if (it != s.copy_aliases.end()) return it->second == self;
+  s.copy_aliases[name] = self;
+  return true;
+}
+
 [[noreturn]] void fail_error(const std::string& reason, const std::string& message) {
   Json r = Json::object();
   r.set("status", "ERROR").set("reason", reason).set("message", message);
@@ -802,6 +846,10 @@ void keep(std::unique_ptr<SlotBase> slot) { st().kept.push_back(std::move(slot))
 CallState begin_call(const char* id, const void* self, const Json& args, bool ctor, const View* views) {
   State& s = st();
   if (s.depth > 0 || s.top < 0 || s.in_init) return CallState{};
+  if (s.own_call && std::strcmp(id, s.own_call) == 0) {  // Replay's own top-level call
+    s.own_call = nullptr;
+    return CallState{};
+  }
   if (s.pending.active) unconfirmed();  // a copy or move must happen before the next call
   int index = static_cast<int>(s.cursor);
   std::string base = path_of(s.top, index);
@@ -822,7 +870,7 @@ CallState begin_call(const char* id, const void* self, const Json& args, bool ct
     if (want.object && want.first_use) {  // returned in registers: the first call on it says where it is
       want.ptr = self;
       want.first_use = false;
-    } else if (!want.object || want.ptr != self) {
+    } else if ((!want.object || want.ptr != self) && !copy_of(exp["obj"]["get"].s, self)) {
       fail("receiver_mismatch", std::string(id) + " was called on another object", label(index), &exp, &actual,
            caller_frames());
     }
@@ -1064,7 +1112,7 @@ Replay::Replay(std::function<void()> setup, std::function<void()> teardown, cons
       } catch (const std::exception& e) {
         throw std::runtime_error("recording line " + std::to_string(number) + ": " + e.what());
       }
-      strip_descriptions(rec);
+      strip_notes(rec);
       if (first) {
         s.config = rec;
         first = false;

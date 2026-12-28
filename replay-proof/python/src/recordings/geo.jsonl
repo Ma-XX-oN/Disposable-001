@@ -1,4 +1,4 @@
-{"surface": {"run": ["python", "-m", "replay", "--surface"]}, "implementation": {"run": ["python", "-m", "replay", "--implementation"]}, "imports": ["from geo import Geo, Shape, Square", "from init_proof import setup, teardown"], "init": {"setup": "setup()", "teardown": "teardown()"}, "description": "Stage 3d-1a: the Geo contract, surface only."}
+{"surface": {"run": ["python", "-m", "replay", "--surface"]}, "implementation": {"run": ["python", "-m", "replay", "--implementation"]}, "imports": ["from geo import Geo, Shape, Square", "from init_proof import setup, teardown"], "init": {"setup": "setup()", "teardown": "teardown()"}, "note": "Stage 3d-1a: the Geo contract, surface only."}
 {"fn": "Geo.__init__", "ctor": {"set": "g"}}
 {"obj": {"get": "g"}, "fn": "Geo.make", "result": {"set": "s", "type": "Square"}}
 {"obj": {"get": "s"}, "fn": "Shape.id", "result": 7}

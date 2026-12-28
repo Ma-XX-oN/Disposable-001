@@ -190,11 +190,51 @@ BOOL CALLBACK on_symbol(PSYMBOL_INFO info, ULONG, PVOID out) {
 #endif
 #endif
 
+/**
+ * MSVC names a class template's constructor and destructor with the
+ * template's arguments again, Box<int>::Box<int>(int); the identifier, and
+ * Itanium's demangler, write Box<int>::Box(int). Drops the second list.
+ */
+void drop_constructor_arguments(std::string& s) {
+  size_t open = std::string::npos;  // the parameter list's: the last parentheses at the top level
+  int depth = 0;
+  for (size_t i = s.size(); i-- > 0;) {
+    if (s[i] == ')') {
+      ++depth;
+    } else if (s[i] == '(' && --depth == 0) {
+      open = i;
+      break;
+    }
+  }
+  if (open == std::string::npos) return;
+  size_t sep = std::string::npos, outer = std::string::npos;  // the name's last two "::", outside <...>
+  int angle = 0;
+  for (size_t i = 0; i + 1 < open; ++i) {
+    if (s[i] == '<') {
+      ++angle;
+    } else if (s[i] == '>') {
+      --angle;
+    } else if (angle == 0 && s[i] == ':' && s[i + 1] == ':') {
+      outer = sep;
+      sep = i;
+    }
+  }
+  if (sep == std::string::npos) return;
+  std::string last = s.substr(sep + 2, open - sep - 2);
+  size_t lt = last.find('<');
+  if (lt == std::string::npos) return;
+  std::string cls = s.substr(outer == std::string::npos ? 0 : outer + 2, sep - (outer == std::string::npos ? 0 : outer + 2));
+  std::string base = last.substr(0, lt);
+  if ((base[0] == '~' ? base.substr(1) : base) != cls.substr(0, cls.find('<'))) return;
+  s = s.substr(0, sep + 2) + base + s.substr(open);
+}
+
 }  // namespace
 
 std::string normalize_signature(const std::string& name) {
   std::string s = name;
   strip_abi_tags(s);
+  drop_constructor_arguments(s);
   for (const char* word : {"public: ", "private: ", "protected: ", "virtual ", "static ", "__cdecl ", "__thiscall ",
                            " __ptr64", "__ptr64"})
     replace_all(s, word, "");
@@ -237,7 +277,10 @@ std::string function_at(void* address) {
 #endif
 }
 
-std::string constructor_symbol(const std::string& id, const std::type_info& function_pointer) {
+namespace {
+
+/** The parameters of a function pointer type, from its typeid, spelt as the compiler spells them. */
+std::string params_of(const std::type_info& function_pointer) {
 #ifdef REPLAY_ITANIUM_NAMES
   std::string type = demangle(function_pointer.name());
 #else
@@ -247,7 +290,33 @@ std::string constructor_symbol(const std::string& id, const std::type_info& func
   std::string params = open == std::string::npos ? "" : type.substr(open + 2);
   if (!params.empty() && params.back() == ')') params.pop_back();
   if (params == "void") params = "";
-  return normalize_signature(id.substr(0, id.find('(')) + "(" + params + ")");
+  return params;
+}
+
+}  // namespace
+
+std::string constructor_symbol(const std::string& id, const std::type_info& function_pointer) {
+  return normalize_signature(id.substr(0, id.find('(')) + "(" + params_of(function_pointer) + ")");
+}
+
+std::string method_symbol(const std::string& id, const std::type_info& function_pointer, bool is_const) {
+  // The name is all before the parameter list: the last parentheses, after
+  // any " const", which may close parentheses of their own, as in
+  // C::operator()(int).
+  std::string name = id;
+  const std::string suffix = " const";
+  if (name.size() > suffix.size() && name.compare(name.size() - suffix.size(), suffix.size(), suffix) == 0)
+    name.resize(name.size() - suffix.size());
+  int depth = 0;
+  for (size_t i = name.size(); i-- > 0;) {
+    if (name[i] == ')') {
+      ++depth;
+    } else if (name[i] == '(' && --depth == 0) {
+      name.resize(i);
+      break;
+    }
+  }
+  return normalize_signature(name + "(" + params_of(function_pointer) + ")" + (is_const ? " const" : ""));
 }
 
 Json frame_at(void* address) {

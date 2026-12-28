@@ -1,3 +1,3 @@
 {"surface": {"run": ["python", "-m", "replay", "--surface"]}, "implementation": {"run": ["python", "-m", "replay", "--implementation"]}, "imports": ["import kinds"]}
 {"fn": "kinds.Kinds.__init__", "ctor": {"set": "k"}}
-{"obj": {"get": "k"}, "fn": "kinds.Kinds.small", "result": {"expected": 2, "compare": [{"fn": ">=", "pargs": [{"actual": true}, 1], "result": true}, {"fn": "<", "pargs": [{"actual": true}, 3], "result": true}]}, "description": "small returns 3, which fails the second bound"}
+{"obj": {"get": "k"}, "fn": "kinds.Kinds.small", "result": {"expected": 2, "compare": [{"fn": ">=", "pargs": [{"actual": true}, 1], "result": true}, {"fn": "<", "pargs": [{"actual": true}, 3], "result": true}]}, "note": "small returns 3, which fails the second bound"}

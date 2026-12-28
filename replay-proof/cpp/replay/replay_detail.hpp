@@ -508,6 +508,20 @@ struct Traits<R (*)(A...)> {
   using Params = std::tuple<A...>;
 };
 
+/** void (*)(A...) for a tuple of parameter types: its typeid spells them as the compiler does. */
+template <class Tuple>
+struct FnPtrOf;
+template <class... A>
+struct FnPtrOf<std::tuple<A...>> {
+  using type = void (*)(A...);
+};
+
+/** Whether a pointer to member function is to a const-qualified one. */
+template <class M>
+struct IsConstMember : std::false_type {};
+template <class C, class R, class... A>
+struct IsConstMember<R (C::*)(A...) const> : std::true_type {};
+
 /** Parameter I's type and the return type of the member function P: a value's type, in generated code. */
 template <auto P, std::size_t I>
 using ArgT = std::tuple_element_t<I, typename Traits<decltype(P)>::Params>;
@@ -818,9 +832,11 @@ void out_bind(const CallState& call, std::size_t index, const void* value, Copie
 #ifdef REPLAY_INTERCEPT
 /**
  * intercept.cpp: the hidden pointer to the caller's object, as the running
- * hooked call arrived with it; `member` says whether a `this` comes first.
+ * hooked call arrived with it; `member` says whether a `this` comes first,
+ * and `plain` whether the type is an aggregate with a trivial copy
+ * assignment and destructor, which MSVC on arm64 returns otherwise.
  */
-const void* return_slot(bool member);
+const void* return_slot(bool member, bool plain);
 /**
  * intercept.cpp: whether the running hooked constructor, of `self`, was
  * called by a `new` expression (REPLAY.md "Constructions in calls"): `self`
@@ -958,7 +974,13 @@ R played_back_object(const CallState& call, const Json& form, const char* id, co
     // owns; a smart pointer owns one Replay built for it. `null` is a null
     // pointer.
     using U = typename PointerLike<T>::Pointee;
-    if (form.kind == Json::Null) return T();
+    if (form.kind == Json::Null) {
+      if constexpr (std::is_default_constructible_v<T>) {
+        return T();
+      } else {  // a std::unique_ptr whose deleter is a pointer, which has no default; null, it's never called
+        return T(nullptr, typename T::deleter_type());
+      }
+    }
     if constexpr (std::is_pointer_v<T>) {
       U* obj = nullptr;
       if (e && e->make_object) {  // of the class `type` names, which may derive from U
@@ -1033,7 +1055,9 @@ struct Entry {
   std::string cls;  ///< the class it belongs to
   bool ctor = false;
   bool free = false;  ///< a free function or a static member: called with no receiver
-  const std::type_info* params = nullptr;                        ///< constructor: typeid(void (*)(A...)), to find its symbol
+  /** Constructor or hooked member function: typeid(void (*)(A...)), to find its symbol. */
+  const std::type_info* params = nullptr;
+  bool method_const = false;                                     ///< hooked member function: const-qualified
   std::function<void*(const Args&, std::string&)> construct;     ///< top-level constructor
   std::function<Ret(void*, const Args&, std::string&)> call;     ///< top-level method, or a check
   bool hooked = false;                                           ///< intercepted (implementation view)
@@ -1256,7 +1280,12 @@ R run_hooked(const char* id, const void* self, const Json& args, const View* vie
   const void* slot = nullptr;
   if constexpr (!std::is_void_v<R> && !std::is_reference_v<R> && !writable_v<R> && !is_pointer_like_v<R> &&
                 std::is_class_v<Plain<R>>) {
-    if constexpr (returned_in_memory<Plain<R>>()) slot = return_slot(self != nullptr);
+    if constexpr (returned_in_memory<Plain<R>>()) {
+      using T = Plain<R>;
+      constexpr bool plain = std::is_aggregate_v<T> && std::is_trivially_copy_assignable_v<T> &&
+                             std::is_trivially_destructible_v<T>;
+      slot = return_slot(self != nullptr, plain);
+    }
   }
   CallState call = begin_call(id, self, args, false, views);
   if (call.pass) return original();
@@ -1485,7 +1514,14 @@ Entry hooked_method(const char* id, const char* cls) {
   H::id = id;
   Entry e = method<P>(id, cls);
   e.hooked = true;
+  // A free function's code is its pointer. A member function's is found by
+  // its symbol when the hooks are installed, since a pointer to a virtual one
+  // holds a vtable offset (Itanium) or a thunk's address (MSVC), not its code.
   e.target = code_address(P);
+  if (!e.free) {
+    e.params = &typeid(typename FnPtrOf<typename Traits<decltype(P)>::Params>::type);
+    e.method_const = IsConstMember<decltype(P)>::value;
+  }
   e.replacement = code_address(&H::replacement);
   e.original = reinterpret_cast<void**>(&H::original);
   return e;

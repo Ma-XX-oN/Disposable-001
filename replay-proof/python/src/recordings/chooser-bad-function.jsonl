@@ -1,3 +1,3 @@
 {"surface": {"run": ["python", "-m", "replay", "--surface"]}, "implementation": {"run": ["python", "-m", "replay", "--implementation"]}, "imports": ["from chooser import Chooser, Less, less, smallest", "from init_proof import setup, teardown"]}
 {"fn": "Chooser.__init__", "ctor": {"set": "c"}}
-{"obj": {"get": "c"}, "fn": "Chooser.choose", "pargs": [[3, 1, 2], {"type": "function", "value": "nowhere"}], "result": 1, "description": "a function the value does not name"}
+{"obj": {"get": "c"}, "fn": "Chooser.choose", "pargs": [[3, 1, 2], {"type": "function", "value": "nowhere"}], "result": 1, "note": "a function the value does not name"}

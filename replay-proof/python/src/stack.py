@@ -17,3 +17,11 @@ class Stack:
   def pop(self):
     self.n -= 1
     return self.a.get(self.n)
+
+  def size(self):
+    """How many items it holds (stage 3e: checked after each call)."""
+    return self.n
+
+  def peek(self):
+    """The top item, read through the Array."""
+    return self.a.get(self.n - 1)
