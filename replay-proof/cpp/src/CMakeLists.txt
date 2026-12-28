@@ -8,6 +8,7 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded")
 
 set(REPLAY_HOME "" CACHE PATH "Replay's C++ files")
 set(FRIDA_DEVKIT "" CACHE PATH "Directory of the unpacked frida-gum devkit")
+set(FRIDA_SHIM "" CACHE PATH "MinGW: directory of fridashim.dll and its import library, which build.py makes")
 set(GENERATED_DIR "" CACHE PATH "Where build.py writes the headers generated from the recording")
 
 foreach(config "" _DEBUG _RELEASE _RELWITHDEBINFO _MINSIZEREL)
@@ -64,6 +65,13 @@ target_compile_definitions(implementation PRIVATE REPLAY_INTERCEPT=1)
 target_include_directories(implementation PRIVATE ${FRIDA_DEVKIT})
 if(MSVC)
   target_link_libraries(implementation PRIVATE ${FRIDA_DEVKIT}/frida-gum.lib)
+elseif(WIN32)
+  # MinGW can't link frida-gum's MSVC-built library, but can call its C
+  # functions in a DLL built from it with MSVC, which goes beside the program.
+  target_link_libraries(implementation PRIVATE ${FRIDA_SHIM}/fridashim.lib)
+  add_custom_command(TARGET implementation POST_BUILD
+                     COMMAND ${CMAKE_COMMAND} -E copy_if_different ${FRIDA_SHIM}/fridashim.dll
+                             $<TARGET_FILE_DIR:implementation>)
 elseif(APPLE)
   target_link_libraries(implementation PRIVATE ${FRIDA_DEVKIT}/libfrida-gum.a resolv m dl)
 else()

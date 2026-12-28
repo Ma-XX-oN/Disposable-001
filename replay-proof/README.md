@@ -150,15 +150,28 @@ Stage 3d, part 4, follows three decisions of 2026-12-28:
   ERROR (case 61). A value a `compare` or `epsilon` checks still binds the
   run's own value, which may differ from the recorded one.
 
-MinGW, locally and not in CI: the surface view, and the production check,
-build and run with MSYS2's MinGW-w64 GCC and Clang. Put
-`C:\msys64\mingw64\bin` (GCC) or `C:\msys64\clang64\bin` (Clang) first on
-`PATH`, set `CMAKE_GENERATOR=Ninja` and `CXX=g++` or `CXX=clang++`, and run
-`python run_cases.py cpp --view surface`. Function names come from the
-executable's own COFF symbol table, which GNU ld and lld both keep: DbgHelp
-finds GCC's functions only through CodeView, and there without their
-parameters. The implementation view needs frida-gum, whose devkit a MinGW
-program can't link.
+MinGW, locally and not in CI: every case builds and runs with MSYS2's
+MinGW-w64 GCC and Clang. Put `C:\msys64\mingw64\bin` (GCC) or
+`C:\msys64\clang64\bin` (Clang) first on `PATH`, set `CMAKE_GENERATOR=Ninja`
+and `CXX=g++` or `CXX=clang++`, and run `python run_cases.py cpp` (or
+`--view surface` for the view without frida-gum).
+
+- Function names come from the executable's own COFF symbol table, which
+  GNU ld and lld both keep: DbgHelp finds GCC's functions only through
+  CodeView, and there without their parameters.
+- A MinGW program can't link frida-gum's devkit, which is built with MSVC,
+  but it can call frida-gum's C functions in a DLL built from the devkit
+  with MSVC: `build.py` builds `fridashim.dll` once, with the exports
+  `cpp/replay/fridashim.def` lists, using the MSVC that `vswhere` finds,
+  and CMake links the implementation view to it (`FRIDA_SHIM` names a DLL
+  built elsewhere).
+- MinGW's ABI, measured with both compilers: a class comes back through a
+  hidden pointer unless it's trivial for calls and of 1, 2, 4 or 8 bytes,
+  from a member function too, and that pointer comes in `rcx`, before
+  `this` (MSVC: always, for a member function, with `this` first); by-value
+  arguments follow the Itanium rules, as on Linux; the global `operator new`
+  is the C++ runtime DLL's export; and the C runtime's `longjmp` unwinds, as
+  MSVC's does, so the signal zeroes the jump buffer's `Frame` there too.
 
 Each case lays one code state (`<lang>/stages/<state>/`) over the code under
 test (`<lang>/src/`) in a fresh working copy and runs one recording in one

@@ -26,6 +26,10 @@ class Prefix(str):
   """An expected string that the actual one need only start with."""
 
 
+# C++ builds with MSVC on Windows unless CXX names another compiler, such as MinGW's.
+MSVC = os.name == 'nt' and not os.environ.get('CXX')
+
+
 # name, code state, recording, view, expected fields ('a.b' looks inside),
 # and whether init's marker files must exist afterwards
 PY_CASES = [
@@ -215,10 +219,10 @@ CPP_STAGE3A = [
    {'status': 'FAIL', 'reason': 'member_mismatch', 'interaction': 2}, False),
   # MSVC returns even a small class from a member function through a hidden
   # pointer, so `t` is bound by address and the wrong receiver is caught; the
-  # Itanium ABIs return the Ticket in registers, so `t` is bound at its first
-  # use and the wrong Ticket shows in the result.
+  # Itanium ABIs, MinGW's too, return the Ticket in registers, so `t` is bound
+  # at its first use and the wrong Ticket shows in the result.
   ('42 Keeper asks another Ticket for its number', 'number-wrong', 'keeper', 'implementation',
-   {'status': 'FAIL', 'reason': 'receiver_mismatch' if os.name == 'nt' else 'result_mismatch',
+   {'status': 'FAIL', 'reason': 'receiver_mismatch' if MSVC else 'result_mismatch',
     'interaction': 5, 'call': 'result'}, False),
   ('43 Keeper, the Pool fills in the wrong name', 'fill-wrong', 'keeper', 'implementation',
    {'status': 'FAIL', 'reason': 'out_mismatch', 'interaction': 7, 'call': 1}, False),

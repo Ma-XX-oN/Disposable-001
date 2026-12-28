@@ -11,7 +11,10 @@ to REPLAY_RESULT and exits nonzero when the build fails:
   code doesn't have, or writes a value its type can't be made from.
 
 Replay's C++ files are in REPLAY_HOME; frida-gum's devkit in FRIDA_DEVKIT, or
-downloaded into Replay's .devkit/ folder.
+downloaded into Replay's .devkit/ folder. With MinGW (Windows, and CXX naming
+a GCC or Clang that targets it), which can't link the devkit's MSVC-built
+library, the implementation view links a DLL of frida-gum's C functions
+instead: FRIDA_SHIM, or built once with MSVC into the same folder.
 """
 
 import glob
@@ -64,6 +67,55 @@ def run(cmd):
   return proc.returncode, proc.stdout + proc.stderr
 
 
+def mingw():
+  """Whether CMake builds with MinGW: on Windows, with CXX naming a GCC or Clang that targets it."""
+  cxx = os.environ.get('CXX')
+  if platform.system() != 'Windows' or not cxx:
+    return False
+  proc = subprocess.run([cxx, '-dumpmachine'], capture_output=True, text=True, check=False)
+  return any(t in proc.stdout for t in ('mingw', 'windows-gnu'))  # GCC: x86_64-w64-mingw32; Clang: ...-windows-gnu
+
+
+def vcvars():
+  """MSVC's environment script, found by vswhere: MinGW needs MSVC only to build frida-gum's DLL."""
+  vswhere = os.path.join(os.environ.get('ProgramFiles(x86)', r'C:\Program Files (x86)'), 'Microsoft Visual Studio',
+                         'Installer', 'vswhere.exe')
+  proc = subprocess.run([vswhere, '-latest', '-products', '*', '-requires',
+                         'Microsoft.VisualStudio.Component.VC.Tools.x86.x64', '-property', 'installationPath'],
+                        capture_output=True, text=True, check=False)
+  script = os.path.join(proc.stdout.strip(), 'VC', 'Auxiliary', 'Build', 'vcvars64.bat')
+  if proc.returncode != 0 or not proc.stdout.strip() or not os.path.exists(script):
+    raise RuntimeError('MSVC, which MinGW needs to build frida-gum\'s DLL, was not found')
+  return script
+
+
+# The Windows libraries frida-gum's GLib calls, which an MSVC build links by default.
+SYSTEM_LIBS = ('kernel32', 'user32', 'advapi32', 'shell32', 'ole32', 'oleaut32', 'uuid', 'ws2_32', 'dnsapi',
+               'iphlpapi', 'psapi', 'shlwapi', 'winmm')
+
+
+def shim(kit):
+  """A DLL of frida-gum's C functions, which a MinGW program can link: FRIDA_SHIM, or built once with MSVC from
+  the devkit and Replay's fridashim.def."""
+  if os.environ.get('FRIDA_SHIM'):
+    return os.environ['FRIDA_SHIM']
+  home = os.environ['REPLAY_HOME']
+  target = os.path.join(home, '.devkit', 'windows-x86_64-mingw-shim')
+  if all(os.path.exists(os.path.join(target, f)) for f in ('fridashim.dll', 'fridashim.lib')):
+    return target
+  os.makedirs(target, exist_ok=True)
+  script = os.path.join(target, 'build_shim.bat')
+  with open(script, 'w', encoding='utf-8') as f:
+    f.write(f'@call "{vcvars()}" >nul\n'
+            f'@link /nologo /DLL /MACHINE:X64 /OUT:"{os.path.join(target, "fridashim.dll")}" '
+            f'/DEF:"{os.path.join(home, "fridashim.def")}" "{os.path.join(kit, "frida-gum.lib")}" '
+            + ' '.join(f'{name}.lib' for name in SYSTEM_LIBS) + '\n')
+  code, out = run(['cmd', '/c', script])
+  if code != 0:
+    raise RuntimeError(f'building fridashim.dll failed:\n{out}')
+  return target
+
+
 def main():
   view = sys.argv[1]
   home = os.environ['REPLAY_HOME']
@@ -84,10 +136,13 @@ def main():
       f.write(line + '\n')
   try:
     kit = devkit() if view == 'implementation' else ''
+    kit_shim = shim(kit) if kit and mingw() else ''
   except Exception as e:  # pylint: disable=broad-except
     finish('ERROR', 'no_devkit', f'could not get the frida-gum devkit: {e}')
   configure = ['cmake', '-S', HERE, '-B', BUILD, f'-DCMAKE_BUILD_TYPE={CONFIG}', f'-DREPLAY_HOME={home}',
                f'-DGENERATED_DIR={GENERATED}']
+  if kit_shim:
+    configure.append(f'-DFRIDA_SHIM={kit_shim}')
   if kit:
     configure.append(f'-DFRIDA_DEVKIT={kit}')
   code, out = run(configure)

@@ -702,7 +702,9 @@ struct Ret {
 /**
  * Whether Replay takes a T returned from a member function to come back
  * through a hidden pointer to the caller's object, rather than in registers.
- * MSVC: always, for a class. x86-64 System V: a type that isn't trivial for
+ * MSVC: always, for a class. MinGW (GCC and Clang): a type that isn't trivial
+ * for the purposes of calls, or not of 1, 2, 4 or 8 bytes, Windows x64's rule
+ * for any function. x86-64 System V: a type that isn't trivial for
  * the purposes of calls, or larger than 16 bytes. arm64: a type that isn't
  * trivial for the purposes of calls, or larger than 64 bytes, since an
  * aggregate of up to four floating-point or vector members comes back in
@@ -720,6 +722,9 @@ constexpr bool returned_in_memory() {
       (std::is_trivially_copy_constructible_v<T> || std::is_trivially_move_constructible_v<T>);
 #if defined(__aarch64__)
   return !trivial_for_calls || sizeof(T) > 64;
+#elif defined(_WIN32)
+  constexpr std::size_t n = sizeof(T);
+  return !trivial_for_calls || !(n == 1 || n == 2 || n == 4 || n == 8);
 #else
   return !trivial_for_calls || sizeof(T) > 16;
 #endif

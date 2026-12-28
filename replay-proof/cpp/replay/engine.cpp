@@ -551,13 +551,14 @@ void on_signal(void* where) {
     std::fputs("replay: the not-implemented signal reached no hook or harness\n", stderr);
     std::abort();
   }
-#if defined(_MSC_VER) && defined(_M_X64)
-  // MSVC's longjmp unwinds like an exception, running the destructors of the
-  // frames it leaves, such as a skeleton's by-value argument, or not,
-  // depending on the exception model and on noexcept. With the buffer's
-  // Frame zeroed it restores the registers without unwinding, as on every
-  // other ABI, so the jump never runs them (REPLAY.md "C++ objects and
-  // constructors", the not-implemented signal).
+#if defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))
+  // On x64 Windows the C runtime's longjmp, which MinGW's setjmp.h uses too,
+  // unwinds like an exception, running the destructors of the frames it
+  // leaves, such as a skeleton's by-value argument, or not, depending on the
+  // exception model and on noexcept. With the buffer's Frame zeroed it
+  // restores the registers without unwinding, as on every other ABI, so the
+  // jump never runs them (REPLAY.md "C++ objects and constructors", the
+  // not-implemented signal).
   reinterpret_cast<_JUMP_BUFFER*>(&s.envs.back()->buf)->Frame = 0;
 #endif
   std::longjmp(s.envs.back()->buf, 1);

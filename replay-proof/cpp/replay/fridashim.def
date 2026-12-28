@@ -1,0 +1,21 @@
+; MinGW can't link frida-gum's devkit, which is built with MSVC, but can call
+; its C functions in a DLL built from it with MSVC: the ones Replay calls.
+; build.py builds the DLL when the compiler is MinGW.
+LIBRARY fridashim
+EXPORTS
+  gum_init_embedded
+  gum_interceptor_obtain
+  gum_interceptor_begin_transaction
+  gum_interceptor_end_transaction
+  gum_interceptor_replace
+  gum_interceptor_attach
+  gum_interceptor_get_current_invocation
+  gum_interceptor_save
+  gum_interceptor_restore
+  gum_invocation_context_get_return_address
+  gum_invocation_context_get_return_value
+  gum_make_call_listener
+  gum_process_enumerate_modules
+  gum_process_get_main_module
+  gum_module_enumerate_exports
+  gum_module_enumerate_symbols

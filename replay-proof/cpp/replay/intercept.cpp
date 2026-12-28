@@ -233,7 +233,9 @@ std::vector<NewFunction> operator_news() {
       if (f.fn == a) return;
     found.push_back({a, kind});
   };
-#ifdef _WIN32
+#if defined(_MSC_VER)
+  // The executable's functions by DbgHelp's names: the C runtime's operator
+  // new among them, since the build links the runtime statically (/MT).
   for (const auto& f : module_functions())
     if (int kind = new_kind_named(f.first)) add(f.second, kind);
 #else
@@ -262,6 +264,13 @@ std::vector<NewFunction> operator_news() {
         return TRUE;
       },
       &search);
+#ifdef _WIN32
+  // MinGW: classes' own, and global ones the executable defines itself, from
+  // its COFF symbol table (symbols.cpp); the C++ runtime's are a DLL's
+  // exports, found above.
+  for (const auto& f : module_functions())
+    if (int kind = new_kind_named(f.first)) add(f.second, kind);
+#else
   gum_module_enumerate_symbols(  // classes' own, and global ones the executable defines itself
       gum_process_get_main_module(),
       [](const GumSymbolDetails* d, gpointer data) -> gboolean {
@@ -271,6 +280,7 @@ std::vector<NewFunction> operator_news() {
         return TRUE;
       },
       &search);
+#endif
 #endif
   return found;
 }
@@ -364,9 +374,12 @@ const void* return_slot(bool member) {
   if (!ic) return nullptr;
   const GumCpuContext* cpu = ic->cpu_context;  // the registers as the call arrived
 #if defined(__x86_64__) || defined(_M_X64)
-#ifdef _WIN32
+#if defined(_MSC_VER)
   // A member function: `this` in rcx, the pointer second; a free function: the pointer first.
   return reinterpret_cast<const void*>(member ? cpu->rdx : cpu->rcx);
+#elif defined(_WIN32)
+  (void)member;
+  return reinterpret_cast<const void*>(cpu->rcx);  // MinGW: the pointer comes first, before `this`
 #else
   (void)member;
   return reinterpret_cast<const void*>(cpu->rdi);  // System V: the pointer comes first, before `this`
