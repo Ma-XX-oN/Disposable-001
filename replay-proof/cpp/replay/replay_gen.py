@@ -379,11 +379,21 @@ def generate(recording, view):
         add_value(f'{base}.res', r, result, matched, True, eps)
       elif r and isinstance(result, dict) and 'set' in result and 'expected' in result:
         add_value(f'{base}.res', r, written(result, 'expected'), matched, True, eps)
-      elif (r and matched and isinstance(result, dict) and ('pargs' in result or 'value' in result)
+      elif (r and matched and isinstance(result, dict) and any(k in result for k in ('pargs', 'value', 'type'))
             and any(k in result for k in ('set', 'move', 'copy'))):
-        obj = result.get('type', f'replay::ObjectT<{r}>')
-        built = {'type': obj, 'pargs': result['pargs']} if 'pargs' in result else {'type': obj, 'value': result['value']}
-        add_value(f'{base}.val', obj, built, True, False)
+        # A played-back object, of the class `type` names (which may derive
+        # from the one returned, as for an abstract one), built from `pargs`
+        # or `value`, or with its default constructor.
+        returned = f'replay::ObjectT<{r}>'
+        obj = result.get('type', returned)
+        if 'pargs' in result:
+          built = {'type': obj, 'pargs': result['pargs']}
+        elif 'value' in result:
+          built = {'type': obj, 'value': result['value']}
+        else:
+          built = {'type': obj, 'pargs': []}
+        values[f'{base}.val'] = (f'replay::object_value<{returned}, {obj}>("{base}.val", '
+                                 f'+[]() -> replay::Plain<{obj}> {{ return {render(built)}; }})')
     if isinstance(result, dict):
       for j, chk in enumerate(result.get('check', [])):
         g = parse(full(chk['fn']))

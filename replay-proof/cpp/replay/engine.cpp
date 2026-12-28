@@ -539,6 +539,15 @@ void on_signal(void* where) {
     std::fputs("replay: the not-implemented signal reached no hook or harness\n", stderr);
     std::abort();
   }
+#if defined(_MSC_VER) && defined(_M_X64)
+  // MSVC's longjmp unwinds like an exception, running the destructors of the
+  // frames it leaves, such as a skeleton's by-value argument, or not,
+  // depending on the exception model and on noexcept. With the buffer's
+  // Frame zeroed it restores the registers without unwinding, as on every
+  // other ABI, so the jump never runs them (REPLAY.md "C++ objects and
+  // constructors", the not-implemented signal).
+  reinterpret_cast<_JUMP_BUFFER*>(&s.envs.back()->buf)->Frame = 0;
+#endif
   std::longjmp(s.envs.back()->buf, 1);
 }
 
@@ -925,11 +934,12 @@ void played_bind(const CallState& call, const void* value, Copier copy) {
   }
 }
 
+/** A played-back object's entry: its `type`, `pargs` or `value`, as replay_gen.py writes it; else none. */
 const ValueEntry* object_entry(const CallState& call) {
   State& s = st();
   const Json& exp = *s.expected[static_cast<size_t>(call.index)];
   const Json& form = exp["result"];
-  if (!form.has("pargs") && !form.has("value")) return nullptr;
+  if (!form.has("pargs") && !form.has("value") && !form.has("type")) return nullptr;
   return value_at(path_of(s.top, call.index) + ".val");
 }
 

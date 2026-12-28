@@ -320,12 +320,21 @@ using AnyFn = void (*)();
  * `equal`, and, for a value with a `compare`, `self` checks that the value
  * passes its own compare (each null when unused).
  */
+struct SlotBase;
+
 struct ValueEntry {
   std::string path;
   const std::type_info* type = nullptr;  ///< Plain<T>
   AnyFn make = nullptr;                  ///< Plain<T> (*)()
   bool (*equal)(const void* actual) = nullptr;
   bool (*self)() = nullptr;
+  /**
+   * A played-back object (".val"): builds it, of the class `type` names,
+   * which may be a subclass of the one returned, and gives its address as
+   * the returned class, in storage Replay keeps (`kept`) or, when `kept` is
+   * null, with `new`, for a smart pointer to own.
+   */
+  void* (*make_object)(const ValueEntry& e, std::unique_ptr<SlotBase>* kept) = nullptr;
 };
 
 template <class T>
@@ -596,12 +605,15 @@ struct Ret {
 };
 
 /**
- * Whether the ABI returns a T from a member function through a hidden pointer
- * to the caller's object, rather than in registers. MSVC: always, for a class.
- * Itanium (x86-64 System V and arm64): a type that isn't trivial for the
- * purposes of calls, or larger than 16 bytes. (An arm64 aggregate of up to
- * four floating-point members comes back in registers even when larger; this
- * proof doesn't use one yet.)
+ * Whether Replay takes a T returned from a member function to come back
+ * through a hidden pointer to the caller's object, rather than in registers.
+ * MSVC: always, for a class. x86-64 System V: a type that isn't trivial for
+ * the purposes of calls, or larger than 16 bytes. arm64: a type that isn't
+ * trivial for the purposes of calls, or larger than 64 bytes, since an
+ * aggregate of up to four floating-point or vector members comes back in
+ * registers whatever its size, and Replay can't tell one from another class
+ * of that size; it binds the others at first use too (REPLAY.md "C++ objects
+ * and constructors").
  */
 template <class T>
 constexpr bool returned_in_memory() {
@@ -611,7 +623,11 @@ constexpr bool returned_in_memory() {
   constexpr bool trivial_for_calls =
       std::is_trivially_destructible_v<T> &&
       (std::is_trivially_copy_constructible_v<T> || std::is_trivially_move_constructible_v<T>);
+#if defined(__aarch64__)
+  return !trivial_for_calls || sizeof(T) > 64;
+#else
   return !trivial_for_calls || sizeof(T) > 16;
+#endif
 #endif
 }
 
@@ -766,6 +782,30 @@ struct Box : SlotBase {
 /** Keep a top-level object until the end of the run. */
 void keep(std::unique_ptr<SlotBase> slot);
 
+/**
+ * A played-back object's entry: a B, as its recording builds it, returned as
+ * a U, the class the function returns, which B is or derives from. So `type`
+ * can name a class that can be built where the function returns an abstract
+ * one (REPLAY.md "Returned objects").
+ */
+template <class U, class B>
+ValueEntry object_value(const char* path, Plain<B> (*make)()) {
+  static_assert(std::is_same_v<Plain<U>, Plain<B>> || std::is_base_of_v<Plain<U>, Plain<B>>,
+                "a played-back object's type must be the class returned or derive from it");
+  ValueEntry v = value<B>(path, make, nullptr);
+  v.make_object = [](const ValueEntry& e, std::unique_ptr<SlotBase>* kept) -> void* {
+    using T = Plain<B>;
+    auto made = reinterpret_cast<T (*)()>(e.make);
+    Internal internal;  // Replay's own construction: a hooked constructor passes it through
+    if (!kept) return static_cast<Plain<U>*>(new T(made()));
+    auto slot = std::make_unique<Slot<T>>();
+    T& obj = slot->emplace(made);
+    *kept = std::move(slot);
+    return static_cast<Plain<U>*>(&obj);
+  };
+  return v;
+}
+
 /** Builds a played-back object of type U in `storage`: from its entry, or with its default constructor. */
 template <class U>
 void build(void* storage, const ValueEntry* e, const char* id) {
@@ -797,26 +837,45 @@ R played_back_object(const CallState& call, const Json& form, const char* id, co
     using U = typename PointerLike<T>::Pointee;
     if (form.kind == Json::Null) return T();
     if constexpr (std::is_pointer_v<T>) {
-      auto kept = std::make_unique<Slot<U>>();
-      build<U>(kept->storage(), e, id);
-      U& obj = kept->adopt();
-      keep(std::move(kept));
-      played_object(call, form, &obj, true, false, nullptr);
-      return &obj;
+      U* obj = nullptr;
+      if (e && e->make_object) {  // of the class `type` names, which may derive from U
+        std::unique_ptr<SlotBase> kept;
+        obj = static_cast<U*>(e->make_object(*e, &kept));
+        keep(std::move(kept));
+      } else {
+        auto kept = std::make_unique<Slot<U>>();
+        build<U>(kept->storage(), e, id);
+        obj = &kept->adopt();
+        keep(std::move(kept));
+      }
+      played_object(call, form, obj, true, false, nullptr);
+      return obj;
     } else {
-      void* storage = ::operator new(sizeof(U));  // as `new U`, so the smart pointer's delete matches
-      build<U>(storage, e, id);
-      U* obj = std::launder(static_cast<U*>(storage));
+      U* obj = nullptr;
+      if (e && e->make_object) {
+        obj = static_cast<U*>(e->make_object(*e, nullptr));  // with `new`, for the smart pointer to own
+      } else {
+        void* storage = ::operator new(sizeof(U));  // as `new U`, so the smart pointer's delete matches
+        build<U>(storage, e, id);
+        obj = std::launder(static_cast<U*>(storage));
+      }
       played_object(call, form, obj, true, false, nullptr);
       return T(obj);
     }
   } else if constexpr (std::is_reference_v<R>) {
-    auto kept = std::make_unique<Slot<T>>();  // Replay owns it; the code under test borrows it
-    build<T>(kept->storage(), e, id);
-    T& obj = kept->adopt();
-    keep(std::move(kept));
-    played_object(call, form, &obj, true, std::is_trivially_copyable_v<T>, nullptr);
-    return obj;
+    T* obj = nullptr;  // Replay owns it; the code under test borrows it
+    if (e && e->make_object) {
+      std::unique_ptr<SlotBase> kept;
+      obj = static_cast<T*>(e->make_object(*e, &kept));
+      keep(std::move(kept));
+    } else {
+      auto kept = std::make_unique<Slot<T>>();
+      build<T>(kept->storage(), e, id);
+      obj = &kept->adopt();
+      keep(std::move(kept));
+    }
+    played_object(call, form, obj, true, std::is_trivially_copyable_v<T>, nullptr);
+    return *obj;
   } else {
     Slot<T> made;  // moved into the caller's return value, then destroyed
     build<T>(made.storage(), e, id);
@@ -1105,25 +1164,73 @@ R run_hooked(const char* id, const void* self, const Json& args, const View* vie
 }
 
 /**
- * Whether a by-value parameter of type A comes in by address: an object that
- * isn't trivially copyable, in every ABI tested (on MSVC, unless its size is
- * 1, 2, 4 or 8 bytes). A hook then declares it as a reference, the same in
- * the ABI, and passes the caller's own copy on rather than making another
- * (REPLAY.md "C++ objects and constructors").
+ * A union's defaulted copy (move) constructor is deleted when its member's
+ * isn't trivial, whatever the member's destructor. MSVC's own traits, even
+ * `__has_trivial_copy`, count the destructor, so this probe asks instead.
+ */
+template <class T>
+union CtorProbe {
+  T t;
+  ~CtorProbe() {}
+};
+
+/** Whether T's copy and move constructors, those it has, are all trivial, and it has one. */
+template <class T>
+constexpr bool trivial_ctors_v() {
+  return (!std::is_copy_constructible_v<T> || std::is_copy_constructible_v<CtorProbe<T>>) &&
+         (!std::is_move_constructible_v<T> || std::is_move_constructible_v<CtorProbe<T>>) &&
+         (std::is_copy_constructible_v<CtorProbe<T>> || std::is_move_constructible_v<CtorProbe<T>>);
+}
+
+/**
+ * Whether a by-value parameter of type A comes in by address: a class that
+ * isn't trivially copyable, in every ABI tested, except with MSVC one of 1,
+ * 2, 4 or 8 bytes whose copy and move constructors are trivial, which comes
+ * in a register even when its destructor isn't trivial (tested with MSVC
+ * 19.44). A hook then declares it as a reference, the same in the ABI, and
+ * passes the caller's own copy on rather than making another (REPLAY.md "C++
+ * objects and constructors").
  */
 template <class A>
 constexpr bool indirect_v() {
   if constexpr (std::is_reference_v<A> || !std::is_class_v<Plain<A>> || writable_v<A> || is_pointer_like_v<A>) {
     return false;
   } else {
+    using T = Plain<A>;
 #if defined(_MSC_VER)
-    constexpr std::size_t n = sizeof(Plain<A>);
-    return !std::is_trivially_copyable_v<Plain<A>> && n != 1 && n != 2 && n != 4 && n != 8;
+    constexpr std::size_t n = sizeof(T);
+    constexpr bool small = n == 1 || n == 2 || n == 4 || n == 8;
+    return !std::is_trivially_copyable_v<T> && !(small && trivial_ctors_v<T>());
 #else
-    return !std::is_trivially_copyable_v<Plain<A>>;
+    return !std::is_trivially_copyable_v<T>;
 #endif
   }
 }
+
+/**
+ * Whether a by-value parameter of type A comes in a register although its
+ * destructor isn't trivial: MSVC's exception above. A hook passes its bytes on
+ * unchanged as a stand-in of the same size, so no second object is made or
+ * destroyed; the function called destroys the argument, or, when the call is
+ * played back, the hook does.
+ */
+template <class A>
+constexpr bool passed_bits_v() {
+#if defined(_MSC_VER)
+  if constexpr (std::is_reference_v<A> || !std::is_class_v<Plain<A>> || writable_v<A> || is_pointer_like_v<A>)
+    return false;
+  else
+    return !indirect_v<A>() && !std::is_trivially_destructible_v<Plain<A>>;
+#else
+  return false;
+#endif
+}
+
+/** The bytes of a by-value argument a hook passes on unchanged: trivially copyable, so the ABI passes it alike. */
+template <class T>
+struct alignas(T) Bits {
+  unsigned char bytes[sizeof(T)];
+};
 
 /**
  * A hook's parameter for a parameter of type A. A class template, not an
@@ -1133,12 +1240,21 @@ constexpr bool indirect_v() {
  */
 template <class A>
 struct HookParamOf {
-  using type = std::conditional_t<indirect_v<A>(), Plain<A>&, A>;
+  using type = std::conditional_t<indirect_v<A>(), Plain<A>&, std::conditional_t<passed_bits_v<A>(), Bits<Plain<A>>, A>>;
 };
+
+/** A hook's parameter as the parameter it stands for: the object a stand-in's bytes are. */
+template <class A, class V>
+decltype(auto) param_of(V& v) {
+  if constexpr (passed_bits_v<A>())
+    return *std::launder(reinterpret_cast<Plain<A>*>(&v));
+  else
+    return (v);
+}
 
 template <class A, class V>
 void destroy_one(V& v) {
-  if constexpr (indirect_v<A>())
+  if constexpr (indirect_v<A>() || passed_bits_v<A>())
     v.~V();
   else
     (void)v;
@@ -1169,13 +1285,13 @@ struct Hook<P, R (C::*)(A...)> {
 #endif
 
   R replacement(typename HookParamOf<A>::type... a) {
-    const std::array<View, sizeof...(A) + 1> views{view_of<A>(a)..., View{}};
+    const std::array<View, sizeof...(A) + 1> views{view_of<A>(param_of<A>(a))..., View{}};
     return run_hooked<R>(
-        id, this, args_json(a...), views.data(),
+        id, this, args_json(param_of<A>(a)...), views.data(),
         [&]() -> R { return call_original(static_cast<typename HookParamOf<A>::type&&>(a)...); },
         [&](const CallState& call, bool real) {
-          after_params<A...>(call, real, a...);
-          if (!real) destroy_played_back<A...>(a...);
+          after_params<A...>(call, real, param_of<A>(a)...);
+          if (!real) destroy_played_back<A...>(param_of<A>(a)...);
         });
   }
 };
@@ -1192,13 +1308,13 @@ struct Hook<P, R (C::*)(A...) const> {
 #endif
 
   R replacement(typename HookParamOf<A>::type... a) const {
-    const std::array<View, sizeof...(A) + 1> views{view_of<A>(a)..., View{}};
+    const std::array<View, sizeof...(A) + 1> views{view_of<A>(param_of<A>(a))..., View{}};
     return run_hooked<R>(
-        id, this, args_json(a...), views.data(),
+        id, this, args_json(param_of<A>(a)...), views.data(),
         [&]() -> R { return call_original(static_cast<typename HookParamOf<A>::type&&>(a)...); },
         [&](const CallState& call, bool real) {
-          after_params<A...>(call, real, a...);
-          if (!real) destroy_played_back<A...>(a...);
+          after_params<A...>(call, real, param_of<A>(a)...);
+          if (!real) destroy_played_back<A...>(param_of<A>(a)...);
         });
   }
 };
@@ -1232,24 +1348,29 @@ struct CtorHook {
   static inline const char* id = nullptr;      ///< the plain form's identifier, if the recording names it
   static inline const char* new_id = nullptr;  ///< the `new` form's, if the recording names it
 #ifdef REPLAY_MEMBER_ORIGINAL
-  static inline void* (CtorHook::*original)(A...) = nullptr;
-  void call_original(A... a) { (this->*original)(static_cast<A&&>(a)...); }
+  static inline void* (CtorHook::*original)(typename HookParamOf<A>::type...) = nullptr;
+  void call_original(typename HookParamOf<A>::type... a) {
+    (this->*original)(static_cast<typename HookParamOf<A>::type&&>(a)...);
+  }
 #else
-  static inline void (*original)(CtorHook*, A...) = nullptr;
-  void call_original(A... a) { original(this, static_cast<A&&>(a)...); }
+  static inline void (*original)(CtorHook*, typename HookParamOf<A>::type...) = nullptr;
+  void call_original(typename HookParamOf<A>::type... a) {
+    original(this, static_cast<typename HookParamOf<A>::type&&>(a)...);
+  }
 #endif
 
-  void* replacement(A... a) {
+  // By-value arguments are passed on as they came, as for a method's hook.
+  void* replacement(typename HookParamOf<A>::type... a) {
     void* self = this;
     const char* chosen = nullptr;
     if (!passing()) chosen = new_id && made_by_new(self, CtorTargets<C, A...>::addrs, 4) ? new_id : id;
     if (!chosen) {  // not matched: an API's inside, Replay's own, or a form the recording doesn't name
-      call_original(static_cast<A&&>(a)...);
+      call_original(static_cast<typename HookParamOf<A>::type&&>(a)...);
       return self;
     }
-    const std::array<View, sizeof...(A) + 1> views{view_of<A>(a)..., View{}};
-    CallState call = begin_call(chosen, self, args_json(a...), true, views.data());
-    call_original(static_cast<A&&>(a)...);  // constructors always run for real
+    const std::array<View, sizeof...(A) + 1> views{view_of<A>(param_of<A>(a))..., View{}};
+    CallState call = begin_call(chosen, self, args_json(param_of<A>(a)...), true, views.data());
+    call_original(static_cast<typename HookParamOf<A>::type&&>(a)...);  // constructors always run for real
     if (!call.pass) end_real(call, Ret{}, self);
     return self;  // some ABIs return `this` from a constructor
   }

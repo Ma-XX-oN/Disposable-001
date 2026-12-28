@@ -1,0 +1,5 @@
+{"surface": {"run": ["python", "-m", "replay", "--surface"]}, "implementation": {"run": ["python", "-m", "replay", "--implementation"]}, "imports": ["from geo import Geo, Shape, Square", "from plan import Plan", "from init_proof import setup, teardown"], "init": {"setup": "setup()", "teardown": "teardown()"}, "description": "Stage 3d-1a: a Plan on a Geo, both views."}
+{"fn": "Geo.__init__", "ctor": {"set": "g"}}
+{"fn": "Plan.__init__", "pargs": [{"get": "g"}], "ctor": {"set": "p"}}
+{"obj": {"get": "p"}, "fn": "Plan.label", "result": 47, "calls": [{"obj": {"get": "g"}, "fn": "Geo.make", "result": {"set": "s", "type": "Square"}, "description": "Shape is abstract: played back, a Square is built"}, {"obj": {"get": "s"}, "fn": "Shape.id", "result": 7}]}
+{"obj": {"get": "p"}, "fn": "Plan.borrowed", "result": 4, "calls": [{"obj": {"get": "g"}, "fn": "Geo.borrow", "result": {"set": "b", "type": "Square"}}]}

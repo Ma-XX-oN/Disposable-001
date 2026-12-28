@@ -22,6 +22,7 @@ protocol; `played_back`, `real_calls`, `confirmed`, `checks_run` and
 
 import builtins
 import copy
+import inspect
 import json
 import math
 import operator
@@ -666,6 +667,9 @@ class Engine:
         if cls is None:
           raise RecordingError(f'{original.__qualname__}: a played-back object needs a "type", '
                                'since the function has no return annotation')
+        if inspect.isabstract(cls):
+          raise RecordingError(f'{original.__qualname__}: a played-back {cls.__name__} is abstract; its '
+                               '"type" must name a class that can be built')
         value = object.__new__(cls)  # no particular state: REPLAY.md "Returned objects"
       if 'set' in form:
         self.bind(form['set'], value)

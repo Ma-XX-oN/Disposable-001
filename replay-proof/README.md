@@ -1,4 +1,4 @@
-# Replay proof: the current design, stages 1, 2, 3a, 3b and 3c
+# Replay proof: the current design, stages 1, 2, 3a, 3b, 3c and 3d
 
 A throwaway experiment for RepoWorkflow's
 [REPLAY.md](https://github.com/Ma-XX-oN/RepoWorkflow/blob/fix-csv-ticket-state/REPLAY.md):
@@ -77,6 +77,21 @@ Stage 3c covers a Recorder on Kinds, and changes how every recording works:
 - an exception of any type, including a C++ one that isn't a
   `std::exception`;
 - `description`, which Replay ignores.
+
+Stage 3d, part 1a, covers a Plan on a Geo:
+
+- C++: a `Vec3` (three doubles), which arm64 returns in registers, bound at
+  its first use, and a `Triple` (three long longs), returned through memory;
+- C++: by-value arguments passed on as they came, checked by counting their
+  copies and destructions against the same call to an unhooked twin: with
+  MSVC a `Token`, whose only non-trivial member is its destructor, comes in
+  a register and is passed on as its bytes; a `Lease`, with its own copy
+  constructor, comes by address;
+- C++: the not-implemented signal's jump never runs destructors, since with
+  MSVC the jump buffer's `Frame` is zeroed, without which MSVC's `longjmp`
+  unwinds;
+- both: a played-back result of an abstract type, built as the class `type`
+  names, and an ERROR without `type`.
 
 Each case lays one code state (`<lang>/stages/<state>/`) over the code under
 test (`<lang>/src/`) in a fresh working copy and runs one recording in one
@@ -163,5 +178,11 @@ view:
 | 77 | written | kinds-self-conflict | surface | ERROR `invalid_recording`: the recording's own value fails its `compare` |
 | 78 | written | kinds-comparator | surface | PASS: a comparator of the code's own |
 | 79 | comparator-skeleton | kinds-comparator | surface | FAIL `not_implemented`, no interaction, `actual.fn` the comparator: it can't be played back |
+| 80 | written | geo | surface | PASS: by-value results bound and called on, an abstract result, by-value arguments |
+| 81 | written | plan | surface | PASS |
+| 82 | written | plan | implementation | PASS, every call real: a Vec3 bound at first use on arm64; no argument copied or destroyed beyond an unhooked call (C++) |
+| 83 | geo-skeleton | plan | implementation | PASS, Geo's calls played back: a Square built for an abstract Shape, by-value arguments destroyed once |
+| 84 | geo-skeleton | plan | surface | FAIL `not_implemented`, interaction 3 |
+| 85 | geo-skeleton | plan-abstract-untyped | implementation | ERROR `invalid_recording`: an abstract result played back with no `type` |
 
 Run one language: `python run_cases.py <python|cpp>`.

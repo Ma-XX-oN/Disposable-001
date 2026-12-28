@@ -374,8 +374,39 @@ PY_STAGE3C = [
    {'status': 'FAIL', 'reason': 'not_implemented', 'interaction': '<absent>', 'actual.fn': 'within_limit'}, False),
 ]
 
-CASES = {'python': PY_CASES + FAILURE_CASES + PY_STAGE2 + PY_STAGE3A + PY_STAGE3B + PY_STAGE3C,
-         'cpp': CPP_CASES + FAILURE_CASES + CPP_STAGE2 + CPP_STAGE3A + CPP_STAGE3B + CPP_STAGE3C}
+# Stage 3d-1a: a Plan on a Geo. C++: a Vec3 that arm64 returns in registers,
+# bound at first use; by-value arguments passed on as they came, counted by
+# their copies and destructions (with MSVC, a Token comes in a register, a
+# Lease by address); both languages: an abstract result played back as the
+# class `type` names.
+CPP_STAGE3D = [
+  ('80 Geo contract', 'written', 'geo', 'surface', {'status': 'PASS', 'verified': 9}, True),
+  ('81 Plan surface', 'written', 'plan', 'surface', {'status': 'PASS', 'verified': 8}, True),
+  ('82 Plan implementation, all written', 'written', 'plan', 'implementation',
+   {'status': 'PASS', 'verified': 17, 'real_calls': 9, 'played_back': 0}, True),
+  ('83 Plan implementation, Geo a skeleton', 'geo-skeleton', 'plan', 'implementation',
+   {'status': 'PASS', 'verified': 17, 'real_calls': 1, 'played_back': 8}, True),
+  ('84 Plan surface, Geo a skeleton', 'geo-skeleton', 'plan', 'surface',
+   {'status': 'FAIL', 'reason': 'not_implemented', 'interaction': 3, 'actual.fn': Prefix('Geo::origin(')}, False),
+  ('85 an abstract played-back result with no type', 'geo-skeleton', 'plan-abstract-untyped', 'implementation',
+   {'status': 'ERROR', 'reason': 'invalid_recording'}, False),
+]
+
+PY_STAGE3D = [
+  ('80 Geo contract', 'written', 'geo', 'surface', {'status': 'PASS', 'verified': 3}, True),
+  ('81 Plan surface', 'written', 'plan', 'surface', {'status': 'PASS', 'verified': 4}, True),
+  ('82 Plan implementation, all written', 'written', 'plan', 'implementation',
+   {'status': 'PASS', 'verified': 7, 'real_calls': 3, 'played_back': 0}, True),
+  ('83 Plan implementation, Geo a skeleton', 'geo-skeleton', 'plan', 'implementation',
+   {'status': 'PASS', 'verified': 7, 'real_calls': 1, 'played_back': 2}, True),
+  ('84 Plan surface, Geo a skeleton', 'geo-skeleton', 'plan', 'surface',
+   {'status': 'FAIL', 'reason': 'not_implemented', 'interaction': 3, 'actual.fn': 'Geo.make'}, False),
+  ('85 an abstract played-back result with no type', 'geo-skeleton', 'plan-abstract-untyped', 'implementation',
+   {'status': 'ERROR', 'reason': 'invalid_recording'}, False),
+]
+
+CASES = {'python': PY_CASES + FAILURE_CASES + PY_STAGE2 + PY_STAGE3A + PY_STAGE3B + PY_STAGE3C + PY_STAGE3D,
+         'cpp': CPP_CASES + FAILURE_CASES + CPP_STAGE2 + CPP_STAGE3A + CPP_STAGE3B + CPP_STAGE3C + CPP_STAGE3D}
 
 
 def field(result, path):

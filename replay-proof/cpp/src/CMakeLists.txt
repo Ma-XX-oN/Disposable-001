@@ -15,7 +15,7 @@ foreach(config "" _DEBUG _RELEASE _RELWITHDEBINFO _MINSIZEREL)
 endforeach()
 
 set(CODE fixed_array.cpp stack.cpp connection.cpp ticket.cpp pool.cpp client.cpp keeper.cpp meter.cpp gauge.cpp depot.cpp borrower.cpp
-         kinds.cpp recorder.cpp)
+         kinds.cpp recorder.cpp geo.cpp plan.cpp)
 # Both views are built without optimisation or inlining: the implementation
 # view so that every call can be hooked, and both so that a skeleton's call
 # to replay_not_implemented() isn't a tail call, which would hide the
