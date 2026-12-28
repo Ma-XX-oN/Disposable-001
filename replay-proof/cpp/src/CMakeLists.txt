@@ -50,6 +50,8 @@ foreach(view surface implementation)
     target_compile_options(${view} PRIVATE /Zi)
     target_link_options(${view} PRIVATE /DEBUG /INCREMENTAL:NO /OPT:NOREF /OPT:NOICF)
     target_link_libraries(${view} PRIVATE dbghelp)
+  elseif(WIN32)  # MinGW: symbols.cpp names functions from the executable's COFF symbol table
+    target_link_libraries(${view} PRIVATE dbghelp)
   elseif(NOT APPLE)
     target_link_options(${view} PRIVATE -rdynamic)  # dladdr() names the executable's functions
     target_link_libraries(${view} PRIVATE dl)

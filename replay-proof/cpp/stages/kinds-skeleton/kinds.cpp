@@ -62,4 +62,10 @@ bool Kinds::precise(long double) const { replay_not_implemented(); }
 
 void Kinds::advance(const char*&) const { replay_not_implemented(); }
 
+Named Kinds::name_of(const char*) const { replay_not_implemented(); }
+
+std::size_t Kinds::name_length(const Named&) const { replay_not_implemented(); }
+
+std::size_t Kinds::lengths(const std::vector<Named>&) const { replay_not_implemented(); }
+
 bool within_limit(int value) { return value < 10; }  // not part of Kinds: written

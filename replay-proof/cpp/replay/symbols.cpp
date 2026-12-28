@@ -3,8 +3,10 @@
 // frames of a failure.  A function in the generated map is reported by its
 // identifier there, the recording's own spelling; any other by its demangled
 // name.  Windows reads the executable's PDB through a DbgHelp session of
-// Replay's own; Linux and macOS use dladdr() and the C++ ABI's demangler (the
-// build exports the executable's symbols).
+// Replay's own; MinGW reads the executable's own COFF symbol table, which GNU
+// ld and lld keep and DbgHelp doesn't read, and the C++ ABI's demangler;
+// Linux and macOS use dladdr() and the demangler (the build exports the
+// executable's symbols).
 //
 // A demangled name spells library types out, such as
 // std::__cxx11::basic_string<char, ...> for std::string, so a constructor's
@@ -23,10 +25,22 @@
 #include <windows.h>
 #include <dbghelp.h>
 #else
-#include <cxxabi.h>
 #include <dlfcn.h>
+#endif
+#if !defined(_WIN32) || defined(__GNUC__)  // GCC's and Clang's names, MinGW's too, are Itanium-mangled
+#include <cxxabi.h>
 
 #include <cstdlib>
+#define REPLAY_ITANIUM_NAMES 1
+#endif
+#if defined(_WIN32) && defined(__GNUC__)  // MinGW
+#include <algorithm>
+#include <cstdint>
+#include <cstring>
+#include <fstream>
+#include <iterator>
+#include <vector>
+#define REPLAY_COFF_SYMBOLS 1
 #endif
 
 namespace replay {
@@ -58,6 +72,79 @@ std::string hex(void* address) {
   return buf;
 }
 
+#ifdef REPLAY_ITANIUM_NAMES
+std::string demangle(const char* mangled) {
+  std::string name = mangled;
+  size_t z = name.find_first_not_of('_');
+  if (z != std::string::npos && z > 1 && name[z] == 'Z') name = name.substr(z - 1);  // Mach-O's extra underscore
+  int status = 0;
+  char* d = abi::__cxa_demangle(name.c_str(), nullptr, nullptr, &status);
+  if (status != 0 || !d) return name;
+  std::string out = d;
+  std::free(d);
+  return out;
+}
+#endif
+
+#ifdef REPLAY_COFF_SYMBOLS
+/** A function in the executable's COFF symbol table: where it starts, and its Itanium name. */
+struct CoffFunction {
+  std::uintptr_t start;
+  std::string name;
+};
+
+/**
+ * MinGW: the executable's functions, from its own COFF symbol table, sorted
+ * by address. DbgHelp gives GCC's functions only from CodeView, and there
+ * without their parameters, so overloads look alike; an Itanium name has them.
+ */
+const std::vector<CoffFunction>& coff_functions() {
+  static std::vector<CoffFunction> functions;
+  static bool read = false;
+  if (read) return functions;
+  read = true;
+  HMODULE exe = GetModuleHandleW(nullptr);
+  char path[MAX_PATH];
+  GetModuleFileNameA(exe, path, MAX_PATH);
+  std::ifstream f(path, std::ios::binary);
+  std::vector<char> b((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+  if (b.size() < sizeof(IMAGE_DOS_HEADER)) return functions;
+  auto dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(b.data());
+  auto nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(b.data() + dos->e_lfanew);
+  const IMAGE_FILE_HEADER& fh = nt->FileHeader;
+  if (fh.PointerToSymbolTable == 0 || fh.NumberOfSymbols == 0) return functions;
+  auto sections = reinterpret_cast<const IMAGE_SECTION_HEADER*>(reinterpret_cast<const char*>(&nt->OptionalHeader) +
+                                                                fh.SizeOfOptionalHeader);
+  const char* table = b.data() + fh.PointerToSymbolTable;
+  const char* strings = table + fh.NumberOfSymbols * IMAGE_SIZEOF_SYMBOL;
+  for (DWORD i = 0; i < fh.NumberOfSymbols; ++i) {
+    auto s = reinterpret_cast<const IMAGE_SYMBOL*>(table + i * IMAGE_SIZEOF_SYMBOL);
+    bool function = (s->Type & 0x30) == 0x20;  // its derived type is "function"
+    if (function && s->SectionNumber > 0 && s->SectionNumber <= fh.NumberOfSections &&
+        (s->StorageClass == IMAGE_SYM_CLASS_EXTERNAL || s->StorageClass == IMAGE_SYM_CLASS_STATIC)) {
+      std::string name = s->N.Name.Short ? std::string(reinterpret_cast<const char*>(s->N.ShortName),
+                                                       strnlen(reinterpret_cast<const char*>(s->N.ShortName), 8))
+                                         : std::string(strings + s->N.Name.Long);
+      functions.push_back({reinterpret_cast<std::uintptr_t>(exe) + sections[s->SectionNumber - 1].VirtualAddress +
+                               s->Value,
+                           name});
+    }
+    i += s->NumberOfAuxSymbols;
+  }
+  std::sort(functions.begin(), functions.end(),
+            [](const CoffFunction& a, const CoffFunction& b) { return a.start < b.start; });
+  return functions;
+}
+
+/** The COFF function an address is in: the last one starting at or before it, or none. */
+const CoffFunction* coff_function_at(const void* address) {
+  const std::vector<CoffFunction>& fs = coff_functions();
+  auto it = std::upper_bound(fs.begin(), fs.end(), reinterpret_cast<std::uintptr_t>(address),
+                             [](std::uintptr_t a, const CoffFunction& f) { return a < f.start; });
+  return it == fs.begin() ? nullptr : &*(it - 1);
+}
+#endif
+
 #ifdef _WIN32
 /** Replay's own DbgHelp session on the executable, separate from frida-gum's. */
 HANDLE session() {
@@ -84,9 +171,13 @@ std::string undecorate(const char* decorated) {
                       UNDNAME_NO_ALLOCATION_MODEL | UNDNAME_NO_ALLOCATION_LANGUAGE | UNDNAME_NO_MS_THISTYPE |
                       UNDNAME_NO_MEMBER_TYPE;
   if (decorated[0] == '?' && UnDecorateSymbolName(decorated, buf, sizeof buf, flags)) return buf;
+#ifdef REPLAY_ITANIUM_NAMES
+  if (decorated[0] == '_' && decorated[1] == 'Z') return demangle(decorated);  // MinGW
+#endif
   return decorated;
 }
 
+#ifndef REPLAY_COFF_SYMBOLS
 BOOL CALLBACK on_symbol(PSYMBOL_INFO info, ULONG, PVOID out) {
   auto* functions = static_cast<std::vector<std::pair<std::string, void*>>*>(out);
   std::string name(info->Name, info->NameLen);
@@ -94,18 +185,7 @@ BOOL CALLBACK on_symbol(PSYMBOL_INFO info, ULONG, PVOID out) {
                         reinterpret_cast<void*>(static_cast<ULONG_PTR>(info->Address))});
   return TRUE;
 }
-#else
-std::string demangle(const char* mangled) {
-  std::string name = mangled;
-  size_t z = name.find_first_not_of('_');
-  if (z != std::string::npos && z > 1 && name[z] == 'Z') name = name.substr(z - 1);  // Mach-O's extra underscore
-  int status = 0;
-  char* d = abi::__cxa_demangle(name.c_str(), nullptr, nullptr, &status);
-  if (status != 0 || !d) return name;
-  std::string out = d;
-  std::free(d);
-  return out;
-}
+#endif
 #endif
 
 }  // namespace
@@ -127,6 +207,13 @@ std::string normalize_signature(const std::string& name) {
 void name_function(const void* start, const std::string& id) { known()[start] = id; }
 
 std::string function_at(void* address) {
+#ifdef REPLAY_COFF_SYMBOLS
+  if (const CoffFunction* f = coff_function_at(address)) {
+    auto it = known().find(reinterpret_cast<const void*>(f->start));
+    if (it != known().end()) return it->second;
+    return normalize_signature(demangle(f->name.c_str()));
+  }
+#endif
 #ifdef _WIN32
   HANDLE h = session();
   if (!h) return "";
@@ -149,10 +236,10 @@ std::string function_at(void* address) {
 }
 
 std::string constructor_symbol(const std::string& id, const std::type_info& function_pointer) {
-#ifdef _WIN32
-  std::string type = function_pointer.name();  // already readable with MSVC
-#else
+#ifdef REPLAY_ITANIUM_NAMES
   std::string type = demangle(function_pointer.name());
+#else
+  std::string type = function_pointer.name();  // already readable with MSVC
 #endif
   size_t open = type.find(")(");  // "void (*)(<parameters>)"
   std::string params = open == std::string::npos ? "" : type.substr(open + 2);
@@ -171,7 +258,10 @@ Json frame_at(void* address) {
 
 std::vector<std::pair<std::string, void*>> module_functions() {
   std::vector<std::pair<std::string, void*>> functions;
-#ifdef _WIN32
+#if defined(REPLAY_COFF_SYMBOLS)
+  for (const CoffFunction& f : coff_functions())
+    functions.push_back({normalize_signature(demangle(f.name.c_str())), reinterpret_cast<void*>(f.start)});
+#elif defined(_WIN32)
   HANDLE h = session();
   if (h) SymEnumSymbols(h, reinterpret_cast<DWORD64>(GetModuleHandleW(nullptr)), "*", on_symbol, &functions);
 #endif

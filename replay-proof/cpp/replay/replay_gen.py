@@ -357,10 +357,19 @@ def result_check(form, call, depth):
           f'return replay::equals<{t}>({a}, []() -> {t} {{ return {render(form, t)}; }}()); }}({call})')
 
 
-def value_entry(path, t, form, make, check, epsilon=None):
+def exact(form):
+  """Whether a set form's `expected` is the value itself, not one a `compare` or `epsilon` lets differ."""
+  return isinstance(form, dict) and 'compare' not in form and 'epsilon' not in form
+
+
+def value_entry(path, t, form, make, check, epsilon=None, recorded=False):
+  """A value position's entry: how to make it, check it and self-check it; with `recorded`, for a set with an
+  exact `expected`, the recorded value its name stands for, made in place, so nothing is copied."""
   p = f'replay::Plain<{t}>'
   expr = render(form, t)
   mk = f'+[]() -> {p} {{ return {expr}; }}' if make else 'nullptr'
+  rec = (f'+[]() -> std::shared_ptr<const replay::TypedValue> {{ return replay::typed_made<{p}>('
+         f'+[]() -> {p} {{ return {expr}; }}); }}') if recorded else 'nullptr'
   self_check = 'nullptr'
   if not check:
     eq = 'nullptr'
@@ -377,7 +386,7 @@ def value_entry(path, t, form, make, check, epsilon=None):
   else:
     eq = (f'+[](const void* a) -> bool {{ return replay::equals<{p}>(*static_cast<const {p}*>(a), '
           f'[]() -> {p} {{ return {expr}; }}()); }}')
-  return f'replay::value<{t}>("{path}", {mk}, {eq}, {self_check})'
+  return f'replay::value<{t}>("{path}", {mk}, {eq}, {self_check}, {rec})'
 
 
 def exception_entry(path, form, can_raise):
@@ -420,8 +429,8 @@ def generate(recording, view):
       raise Invalid(f'{name}: {owner} is not bound by a top-level constructor')
     members.setdefault((classes[owner], member_name), member_type)
 
-  def add_value(path, t, form, make, check, epsilon=None):
-    values[path] = value_entry(path, t, form, make, check, epsilon)
+  def add_value(path, t, form, make, check, epsilon=None, recorded=False):
+    values[path] = value_entry(path, t, form, make, check, epsilon, recorded)
 
   def result_values(result, f, base, matched):
     """The values in a result form: checked, and made when the call is played back; its checks' values."""
@@ -431,7 +440,7 @@ def generate(recording, view):
       if r and is_value_form(result):
         add_value(f'{base}.res', r, result, matched, True, eps)
       elif r and isinstance(result, dict) and 'set' in result and 'expected' in result:
-        add_value(f'{base}.res', r, written(result, 'expected'), matched, True, eps)
+        add_value(f'{base}.res', r, written(result, 'expected'), matched, True, eps, exact(result))
       elif r and matched and isinstance(result, dict) and 'from' in result:
         # A played-back std::unique_ptr with a deleter of its own: from the
         # function that makes objects for that deleter, called for real.
@@ -474,7 +483,7 @@ def generate(recording, view):
         if 'value' in a:
           add_value(f'{base}.a{i}', t, written(a, 'value'), not matched, matched)
         if 'expected' in a:
-          add_value(f'{base}.o{i}', t, written(a, 'expected'), matched, True, a.get('epsilon'))
+          add_value(f'{base}.o{i}', t, written(a, 'expected'), matched, True, a.get('epsilon'), exact(a))
       elif is_value_form(a):
         add_value(f'{base}.a{i}', t, a, not matched, matched, a.get('epsilon') if isinstance(a, dict) else None)
       elif type_only(a) and not matched:  # Replay passes it: a value of its type, default-built

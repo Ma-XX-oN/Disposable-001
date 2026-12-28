@@ -77,4 +77,14 @@ bool Kinds::precise(long double x) const { return x == 1.0000000000000000001L; }
 
 void Kinds::advance(const char*& p) const { p += 2; }
 
+Named Kinds::name_of(const char* text) const { return Named{text}; }
+
+std::size_t Kinds::name_length(const Named& n) const { return n.text.size(); }
+
+std::size_t Kinds::lengths(const std::vector<Named>& names) const {
+  std::size_t total = 0;
+  for (const Named& n : names) total += n.text.size();
+  return total;
+}
+
 bool within_limit(int value) { return value < 10; }

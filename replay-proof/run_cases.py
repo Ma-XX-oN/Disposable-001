@@ -304,9 +304,10 @@ PY_STAGE3B = [
 # `pargs`, an exception of any type, `description`, `symbol` and `compare`
 # (operators, lists, in/out parameters, the self-check, a comparator); and,
 # since stage 3d, names inside values, a long double's own digits, the
-# self-check at playback, and an in/out's way in by a compare of its own.
+# self-check at playback, an in/out's way in by a compare of its own, and a
+# name bound with an exact expected standing for the recorded value.
 CPP_STAGE3C = [
-  ('61 Kinds contract', 'written', 'kinds', 'surface', {'status': 'PASS', 'verified': 38}, True),
+  ('61 Kinds contract', 'written', 'kinds', 'surface', {'status': 'PASS', 'verified': 41}, True),
   ('62 Kinds contract, tag returns another string', 'tag-wrong', 'kinds', 'surface',
    {'status': 'FAIL', 'reason': 'result_mismatch', 'interaction': 9, 'actual.result.type': 'rt::string_view'},
    False),
@@ -536,8 +537,10 @@ def production(lang):
 
 
 def main():
+  """python run_cases.py <python|cpp> [--view surface|implementation]: every case, or one view's."""
   lang = sys.argv[1]
-  results = [run_case(lang, case) for case in CASES[lang]]
+  view = sys.argv[sys.argv.index('--view') + 1] if '--view' in sys.argv else None
+  results = [run_case(lang, case) for case in CASES[lang] if view is None or case[3] == view]
   results.append(production(lang))
   failures = 0
   for r in results:
@@ -546,7 +549,7 @@ def main():
     for p in r['problems']:
       print(f'       {p}')
     failures += not r['ok']
-  name = f'results-{lang}-{platform.system().lower()}.json'
+  name = f'results-{lang}-{platform.system().lower()}{"-" + view if view else ""}.json'
   with open(os.path.join(HERE, name), 'w', encoding='utf-8') as f:
     json.dump(results, f, indent=2)
   print(f'{len(results) - failures} of {len(results)} cases as expected; details in {name}')

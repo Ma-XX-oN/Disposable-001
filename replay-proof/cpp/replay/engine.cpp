@@ -289,6 +289,18 @@ void bind_value(const std::string& name, std::shared_ptr<const TypedValue> value
   st().names[name] = n;
 }
 
+/**
+ * The value a name stands for when its `set` has an exact `expected` at
+ * `path`: the recorded one, which equals the value returned, so nothing of
+ * the run's is copied (REPLAY.md "Names"). Null otherwise, as for a value a
+ * `compare` or `epsilon` checks, where the name is the run's own value.
+ */
+std::shared_ptr<const TypedValue> recorded_value(const std::string& path) {
+  auto it = st().values.find(path);
+  if (it == st().values.end() || !it->second->recorded) return nullptr;
+  return it->second->recorded();
+}
+
 void bind_object(const std::string& name, const void* ptr, const std::string& cls) {
   Name n;
   n.object = true;
@@ -429,7 +441,8 @@ void check_result(const Json* form, const Ret& actual, const Json& call, const s
       if (!value_equals(path, actual.addr))
         fail("result_mismatch", "expected " + (*form)["expected"].dump() + ", got " + actual.value.dump(), call, form,
              &got, Json::array());
-      bind_value(name, actual.copy ? actual.copy(actual.addr) : nullptr);
+      std::shared_ptr<const TypedValue> recorded = recorded_value(path);
+      bind_value(name, recorded ? recorded : actual.copy ? actual.copy(actual.addr) : nullptr);
       return;
     }
     if (actual.object) {
@@ -480,7 +493,8 @@ void check_out(const Json& form, std::size_t index, const View& actual, const Js
          "parameter " + std::to_string(index + 1) + ": expected " + form["expected"].dump() + ", got " + json.dump(),
          call, &form, &got, frames);
   }
-  bind_value(form["set"].s, actual.copy && actual.addr ? actual.copy(actual.addr) : nullptr);
+  std::shared_ptr<const TypedValue> recorded = form.has("expected") ? recorded_value(at(base, ".o", index)) : nullptr;
+  bind_value(form["set"].s, recorded ? recorded : actual.copy && actual.addr ? actual.copy(actual.addr) : nullptr);
 }
 
 [[noreturn]] void unconfirmed() {
@@ -948,7 +962,8 @@ bool played_binds(const CallState& call) {
 void played_bind(const CallState& call, const void* value, Copier copy) {
   State& s = st();
   const Json& exp = *s.expected[static_cast<size_t>(call.index)];
-  std::shared_ptr<const TypedValue> typed = copy(value);
+  std::shared_ptr<const TypedValue> typed = recorded_value(path_of(s.top, call.index) + ".res");
+  if (!typed) typed = copy(value);
   if (exp["result"].has("set")) bind_value(exp["result"]["set"].s, typed);
   if (call.index == s.result_call) {
     s.result_value = typed;
@@ -997,7 +1012,8 @@ const ValueEntry* out_played(const CallState& call, std::size_t index) {
 }
 
 void out_bind(const CallState& call, std::size_t index, const void* value, Copier copy) {
-  bind_value((*out_form(call, index))["set"].s, copy(value));
+  std::shared_ptr<const TypedValue> recorded = recorded_value(at(path_of(st().top, call.index), ".o", index));
+  bind_value((*out_form(call, index))["set"].s, recorded ? recorded : copy(value));
 }
 
 void constructed(bool move, const void* target, const void* source) {

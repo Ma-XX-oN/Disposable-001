@@ -128,7 +128,7 @@ Stage 3d, part 3, adds to the Kinds contract (case 61):
   a `double` and a `long double` literal so it keeps the digits a `double`
   can't hold.
 
-Stage 3d, part 4, follows two decisions of 2026-12-28:
+Stage 3d, part 4, follows three decisions of 2026-12-28:
 
 - the self-check at playback: a played-back value, a result or an out
   parameter's `expected`, must pass its own `compare` before the code under
@@ -140,7 +140,25 @@ Stage 3d, part 4, follows two decisions of 2026-12-28:
   own: a C string by `std::strcmp` in C++ (`Kinds::advance`), a list of
   numbers by the code's own `close_lists` in Python (`Kinds.double`); in
   `calls` the Recorder passes its own copy, which the way in's `compare`
-  accepts (cases 61 and 64 to 66) and rejects when it differs (case 98).
+  accepts (cases 61 and 64 to 66) and rejects when it differs (case 98);
+- C++: a name bound by a `set` with an exact `expected` stands for the
+  recorded value, made in place by the generated code, so nothing of the
+  run's is copied: a `Named`, holding a `std::string`, passed by name to a
+  `const Named&` (by reference, nothing copied) and inside a value (copied
+  into the braced list, as the program would copy it); before, Replay kept
+  no copy of a type it couldn't copy safely, and passing one by name was an
+  ERROR (case 61). A value a `compare` or `epsilon` checks still binds the
+  run's own value, which may differ from the recorded one.
+
+MinGW, locally and not in CI: the surface view, and the production check,
+build and run with MSYS2's MinGW-w64 GCC and Clang. Put
+`C:\msys64\mingw64\bin` (GCC) or `C:\msys64\clang64\bin` (Clang) first on
+`PATH`, set `CMAKE_GENERATOR=Ninja` and `CXX=g++` or `CXX=clang++`, and run
+`python run_cases.py cpp --view surface`. Function names come from the
+executable's own COFF symbol table, which GNU ld and lld both keep: DbgHelp
+finds GCC's functions only through CodeView, and there without their
+parameters. The implementation view needs frida-gum, whose devkit a MinGW
+program can't link.
 
 Each case lays one code state (`<lang>/stages/<state>/`) over the code under
 test (`<lang>/src/`) in a fresh working copy and runs one recording in one

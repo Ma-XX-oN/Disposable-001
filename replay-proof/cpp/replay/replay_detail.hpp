@@ -355,6 +355,30 @@ std::shared_ptr<const TypedValue> typed_copy(const void* p) {
   return tv;
 }
 
+/**
+ * The value a name bound by a `set` with an exact `expected` stands for: the
+ * recorded value, made as the recording writes it, straight into Replay's own
+ * storage. It equals the value returned, so nothing of the run's is copied,
+ * whatever its type (REPLAY.md "Names").
+ */
+template <class T>
+std::shared_ptr<const TypedValue> typed_made(T (*make)()) {
+  auto tv = std::make_shared<TypedValue>();
+  tv->type = &typeid(T);
+  {
+    Internal internal;  // Replay's own construction: a hooked constructor passes it through
+    tv->data = std::shared_ptr<void>(new T(make()), [](void* q) { delete static_cast<T*>(q); });
+  }
+  tv->json = write_json(*static_cast<const T*>(tv->data.get()));
+  if constexpr (HasEqual<T>::value) {
+    tv->equal = [](const void* a, const void* b) {
+      return equals<T>(*static_cast<const T*>(a), *static_cast<const T*>(b));
+    };
+  }
+  return tv;
+}
+using Recorded = std::shared_ptr<const TypedValue> (*)();
+
 // ---- the values and exceptions the recording writes: generated code -----------------
 
 using AnyFn = void (*)();
@@ -381,11 +405,16 @@ struct ValueEntry {
   void* (*make_object)(const ValueEntry& e, std::unique_ptr<SlotBase>* kept) = nullptr;
   /** A played-back `std::unique_ptr` with a custom deleter: `make` calls the function its `from` names. */
   bool from = false;
+  /** For a `set` with an exact `expected`: the recorded value its name stands for (typed_made). */
+  Recorded recorded = nullptr;
 };
 
 template <class T>
-ValueEntry value(const char* path, Plain<T> (*make)(), bool (*equal)(const void*), bool (*self)() = nullptr) {
-  return {path, &typeid(Plain<T>), reinterpret_cast<AnyFn>(make), equal, self};
+ValueEntry value(const char* path, Plain<T> (*make)(), bool (*equal)(const void*), bool (*self)() = nullptr,
+                 Recorded recorded = nullptr) {
+  ValueEntry e{path, &typeid(Plain<T>), reinterpret_cast<AnyFn>(make), equal, self};
+  e.recorded = recorded;
+  return e;
 }
 
 /** Makes a value from its entry, which must hold one of exactly that type. */
@@ -595,11 +624,13 @@ struct Held {
       } else if (a.value) {
         made = ::new (static_cast<void*>(storage)) T(make_value<T>(*a.value));
       } else if (a.typed) {
-        if constexpr (keepable_v<T>) {
-          if (*a.typed->type != typeid(T) || !a.typed->data) {
-            err = "the value bound to the name isn't a " + type_name(typeid(T));
-            return false;
-          }
+        if (*a.typed->type != typeid(T) || !a.typed->data) {
+          err = "the value bound to the name isn't a " + type_name(typeid(T));
+          return false;
+        }
+        if constexpr (std::is_lvalue_reference_v<P> && std::is_const_v<std::remove_reference_t<P>>) {
+          object = a.typed->data.get();  // a const reference to the value the name stands for: nothing copied
+        } else if constexpr (keepable_v<T>) {
           Internal internal;
           made = ::new (static_cast<void*>(storage)) T(*static_cast<const T*>(a.typed->data.get()));
         } else {

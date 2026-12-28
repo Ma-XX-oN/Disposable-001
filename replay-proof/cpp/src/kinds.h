@@ -24,6 +24,15 @@ struct Meters {
   bool operator==(const Meters& other) const { return value == other.value; }
 };
 
+/**
+ * A name: a class holding a std::string, so not trivially copyable, and not a
+ * type Replay writes as JSON, so Replay keeps no copy of one.
+ */
+struct Named {
+  std::string text;
+  bool operator==(const Named& other) const { return text == other.text; }
+};
+
 /** Thrown for a value over 9; not a std::exception. */
 struct Overflow {
   int code;
@@ -101,4 +110,10 @@ class Kinds {
   bool precise(long double x) const;
   /** Moves p past its first two characters: "abc" becomes "c". */
   void advance(const char*& p) const;
+  /** @return A Named holding text. */
+  Named name_of(const char* text) const;
+  /** @return The length of n's text. */
+  std::size_t name_length(const Named& n) const;
+  /** @return The total length of the names' texts. */
+  std::size_t lengths(const std::vector<Named>& names) const;
 };
