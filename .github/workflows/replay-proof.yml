@@ -86,5 +86,6 @@ jobs:
           path: |
             replay-proof/results-*.json
             replay-proof/cpp/replay/.calibration/*.json
+          include-hidden-files: true  # .calibration/ is a hidden folder, left out by default
           retention-days: 7
           if-no-files-found: warn
