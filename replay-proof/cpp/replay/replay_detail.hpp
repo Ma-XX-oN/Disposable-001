@@ -47,6 +47,16 @@
 #include <vector>
 
 #include "json.h"
+#include "replay_abi.hpp"
+#include "replay_jump.hpp"
+
+// The facts calibration measured for this view's toolchain (calibrate.py,
+// REPLAY.md "C++ objects and constructors", Calibration).
+#ifdef REPLAY_CALIBRATION
+#include REPLAY_CALIBRATION
+#else
+#error "a view is compiled with the header its calibration wrote, which REPLAY_CALIBRATION names"
+#endif
 
 namespace replay {
 
@@ -782,57 +792,6 @@ struct Ret {
   std::vector<View> outs;              ///< top-level call: each out parameter afterwards (empty View for others)
 };
 
-/**
- * Whether Replay takes a T returned by a member function (`member`) or by a
- * free one to come back through a hidden pointer to the caller's object,
- * rather than in registers.
- *
- * MSVC, as Microsoft documents its x64 and ARM64 conventions: from a member
- * function, always, for a class; from a free function or a static member,
- * unless it's a plain aggregate (an aggregate with a trivial copy assignment
- * and destructor) of 1, 2, 4 or 8 bytes on x64, or of up to 64 bytes on
- * arm64, which returns one of up to 16 bytes in registers, and one of up to
- * four floating-point or vector members whatever its size. (A C++17
- * aggregate may have a base class, which Microsoft's rules exclude; Replay
- * can't tell.)
- *
- * MinGW (GCC and Clang): a type that isn't trivial for the purposes of calls,
- * or not of 1, 2, 4 or 8 bytes, Windows x64's rule for any function. x86-64
- * System V: a type that isn't trivial for the purposes of calls, or larger
- * than 16 bytes. arm64: a type that isn't trivial for the purposes of calls,
- * or larger than 64 bytes, since an aggregate of up to four floating-point or
- * vector members comes back in registers whatever its size, and Replay can't
- * tell one from another class of that size; it binds the others at first use
- * too (REPLAY.md "C++ objects and constructors").
- */
-template <class T>
-constexpr bool returned_in_memory(bool member) {
-#if defined(_MSC_VER)
-  constexpr bool plain =
-      std::is_aggregate_v<T> && std::is_trivially_copy_assignable_v<T> && std::is_trivially_destructible_v<T>;
-  if (member || !plain) return true;
-#if defined(_M_ARM64)
-  return sizeof(T) > 64;
-#else
-  constexpr std::size_t n = sizeof(T);
-  return !(n == 1 || n == 2 || n == 4 || n == 8);
-#endif
-#else
-  (void)member;
-  constexpr bool trivial_for_calls =
-      std::is_trivially_destructible_v<T> &&
-      (std::is_trivially_copy_constructible_v<T> || std::is_trivially_move_constructible_v<T>);
-#if defined(__aarch64__)
-  return !trivial_for_calls || sizeof(T) > 64;
-#elif defined(_WIN32)
-  constexpr std::size_t n = sizeof(T);
-  return !trivial_for_calls || !(n == 1 || n == 2 || n == 4 || n == 8);
-#else
-  return !trivial_for_calls || sizeof(T) > 16;
-#endif
-#endif
-}
-
 /** The type a member function returns, as a plain type: for a member declared by a result's `set`. */
 template <auto P>
 using RetOf = Plain<typename Traits<decltype(P)>::Ret>;
@@ -874,31 +833,24 @@ View out_view(Held<P>& h) {
 
 // ---- the engine (engine.cpp) ----------------------------------------------------
 
-#if defined(_WIN32)
-/** Room for a CONTEXT, of the largest kind Replay is built for, x64's (engine.cpp checks). */
-constexpr std::size_t kContextSize = 1232;
-/** RtlCaptureContext, through a pointer, so that this header needn't include windows.h (engine.cpp). */
-extern void (*const capture_context)(void* context);
-#endif
-
 /**
  * A place the not-implemented signal can jump back to (REPLAY.md "C++
- * objects and constructors", the signal). On Windows, a context
- * RtlCaptureContext took, which the signal restores with RtlRestoreContext
- * and no exception record: the registers come back without unwinding, so no
- * destructor runs. Windows' longjmp unwinds, and on arm64 it crashed with its
- * jump buffer's Frame zeroed, the way that stopped it on x64. Elsewhere,
- * setjmp and longjmp, which don't unwind.
+ * objects and constructors", the signal), marked the way calibration chose
+ * for this view (REPLAY_JUMP_CONTEXT): the first way back it found to return
+ * to its mark without running a destructor of a frame it leaves. On Windows
+ * that's a context RtlCaptureContext took, which RtlRestoreContext restores
+ * without unwinding, since Windows' longjmp unwinds; elsewhere, setjmp and
+ * longjmp.
  */
-struct Env {
-#if defined(_WIN32)
-  alignas(16) unsigned char context[kContextSize];
-  volatile int jumped = 0;
-#else
-  std::jmp_buf buf;
-#endif
+#if REPLAY_JUMP_CONTEXT
+struct Env : ContextMark {
   unsigned gum_state = 0;
 };
+#else
+struct Env : SetjmpMark {
+  unsigned gum_state = 0;
+};
+#endif
 
 /**
  * Marks a place for the signal to come back to, as setjmp does: 0 now, and
@@ -906,10 +858,10 @@ struct Env {
  * stays alive while the code it protects runs, never in a helper that returns
  * first.
  */
-#if defined(_WIN32)
-#define REPLAY_SETJMP(env) ((env).jumped = 0, ::replay::capture_context((env).context), (env).jumped)
+#if REPLAY_JUMP_CONTEXT
+#define REPLAY_SETJMP(env) REPLAY_MARK_CONTEXT(env)
 #else
-#define REPLAY_SETJMP(env) setjmp((env).buf)
+#define REPLAY_SETJMP(env) REPLAY_MARK_SETJMP(env)
 #endif
 void push_env(Env* env);
 void pop_env();
@@ -952,11 +904,10 @@ void out_bind(const CallState& call, std::size_t index, const void* value, Copie
 #ifdef REPLAY_INTERCEPT
 /**
  * intercept.cpp: the hidden pointer to the caller's object, as the running
- * hooked call arrived with it; `member` says whether a `this` comes first,
- * and `plain` whether the type is an aggregate with a trivial copy
- * assignment and destructor, which MSVC on arm64 returns otherwise.
+ * hooked call arrived with it in register `where` (an index of
+ * abi::kRegisterNames, as result_where gives it).
  */
-const void* return_slot(bool member, bool plain);
+const void* return_slot(int where);
 /**
  * intercept.cpp: whether the running hooked constructor, of `self`, was
  * called by a `new` expression (REPLAY.md "Constructions in calls"): `self`
@@ -1186,6 +1137,8 @@ struct Entry {
   void* replacement = nullptr;                                   ///< its hook
   void** original = nullptr;                                     ///< where frida-gum puts the trampoline
   std::vector<CtorVariant> ctor_hooks;                           ///< hooked constructor: hook per variant
+  /** Hooked: its by-value parameter types that calibration didn't settle how this toolchain passes, if any. */
+  std::string unsettled;
 };
 
 struct MemberEntry {
@@ -1335,6 +1288,32 @@ MemberEntry member(const char* cls, const char* name) {
 #define REPLAY_MEMBER_ORIGINAL 1
 #endif
 
+// Where calibration found that a call within a file can arrive without the
+// ABI's stack alignment (GCC before 9, or with -fipa-stack-alignment), every
+// hook realigns its stack on entry, since it may be called that way and
+// needs the ABI's alignment itself.
+#if REPLAY_REALIGN_HOOKS
+#define REPLAY_HOOK_ENTRY __attribute__((force_align_arg_pointer))
+#else
+#define REPLAY_HOOK_ENTRY
+#endif
+
+/**
+ * Where a T returned by value by a member function (`member`) or by a free
+ * one arrives, as calibration measured it for classes of T's key and size
+ * (replay_abi.hpp): the index of the register a pointer to the caller's own
+ * object comes in; abi::kNoPointer when none does, since the result comes back
+ * in registers or through a temporary the caller copies; or abi::kUnsettled
+ * when calibration couldn't tell, as where classes of that key and size come
+ * back one way when their members are all floating point and another way when
+ * they aren't. A result that doesn't come through a pointer Replay knows of is
+ * bound at its first use (REPLAY.md "C++ objects and constructors").
+ */
+template <class T>
+int result_where(bool member) {
+  return calibration::result_where[member ? 0 : 1][abi::key_v<T>][abi::size_index(sizeof(T))];
+}
+
 /** After a matched call, out parameter `index`: checked when the call was real, written when played back. */
 template <class P, class V>
 void after_param(const CallState& call, std::size_t index, bool real, V& v) {
@@ -1400,12 +1379,8 @@ R run_hooked(const char* id, const void* self, const Json& args, const View* vie
   const void* slot = nullptr;
   if constexpr (!std::is_void_v<R> && !std::is_reference_v<R> && !writable_v<R> && !is_pointer_like_v<R> &&
                 std::is_class_v<Plain<R>>) {
-    if (returned_in_memory<Plain<R>>(self != nullptr)) {  // no receiver: a free function or a static member
-      using T = Plain<R>;
-      constexpr bool plain = std::is_aggregate_v<T> && std::is_trivially_copy_assignable_v<T> &&
-                             std::is_trivially_destructible_v<T>;
-      slot = return_slot(self != nullptr, plain);
-    }
+    int where = result_where<Plain<R>>(self != nullptr);  // no receiver: a free function or a static member
+    if (where >= 0) slot = return_slot(where);
   }
   CallState call = begin_call(id, self, args, false, views);
   if (call.pass) return original();
@@ -1454,67 +1429,62 @@ R run_hooked(const char* id, const void* self, const Json& args, const View* vie
 }
 
 /**
- * A union's defaulted copy (move) constructor is deleted when its member's
- * isn't trivial, whatever the member's destructor. MSVC's own traits, even
- * `__has_trivial_copy`, count the destructor, so this probe asks instead.
- */
-template <class T>
-union CtorProbe {
-  T t;
-  ~CtorProbe() {}
-};
-
-/** Whether T's copy and move constructors, those it has, are all trivial, and it has one. */
-template <class T>
-constexpr bool trivial_ctors_v() {
-  return (!std::is_copy_constructible_v<T> || std::is_copy_constructible_v<CtorProbe<T>>) &&
-         (!std::is_move_constructible_v<T> || std::is_move_constructible_v<CtorProbe<T>>) &&
-         (std::is_copy_constructible_v<CtorProbe<T>> || std::is_move_constructible_v<CtorProbe<T>>);
-}
-
-/**
- * Whether a by-value parameter of type A comes in by address: a class that
- * isn't trivially copyable, in every ABI tested, except with MSVC one of 1,
- * 2, 4 or 8 bytes whose copy and move constructors are trivial, which comes
- * in a register even when its destructor isn't trivial (tested with MSVC
- * 19.44). A hook then declares it as a reference, the same in the ABI, and
- * passes the caller's own copy on rather than making another (REPLAY.md "C++
- * objects and constructors").
+ * How a hook takes a by-value parameter of type A, so that it passes the
+ * caller's own object on rather than making another (REPLAY.md "C++ objects
+ * and constructors"): 0 as declared; 1 as a reference, where a pointer to the
+ * caller's copy comes in its place, which is the same in the ABI; 2 as its
+ * bytes, where the object itself comes though copying or destroying it isn't
+ * trivial; -1 not settled. A class whose copy and destruction are trivial is
+ * taken as declared, since passing it on is copying its bytes; any other one
+ * as calibration measured classes of its key and size to come (MSVC passes
+ * one of 1, 2, 4 or 8 bytes whose copy and move constructors are trivial in a
+ * register even when its destructor isn't).
  */
 template <class A>
-constexpr bool indirect_v() {
+constexpr int arg_mode() {
   if constexpr (std::is_reference_v<A> || !std::is_class_v<Plain<A>> || writable_v<A> || is_pointer_like_v<A>) {
-    return false;
+    return 0;
   } else {
     using T = Plain<A>;
-#if defined(_MSC_VER)
-    constexpr std::size_t n = sizeof(T);
-    constexpr bool small = n == 1 || n == 2 || n == 4 || n == 8;
-    return !std::is_trivially_copyable_v<T> && !(small && trivial_ctors_v<T>());
-#else
-    return !std::is_trivially_copyable_v<T>;
-#endif
+    if constexpr (abi::trivial_ctors_v<T>() && std::is_trivially_destructible_v<T>) {
+      return 0;
+    } else {
+      constexpr signed char how = calibration::by_address[abi::key_v<T>][abi::size_index(sizeof(T))];
+      return how == abi::kByAddress ? 1 : how == abi::kInPlace ? 2 : -1;
+    }
   }
 }
 
+/** Whether a hook takes the parameter as a reference: it comes by address, or isn't settled (Replay then refuses to run). */
+template <class A>
+constexpr bool indirect_v() {
+  return arg_mode<A>() == 1 || arg_mode<A>() == -1;
+}
+
 /**
- * Whether a by-value parameter of type A comes in a register although its
- * destructor isn't trivial: MSVC's exception above. A hook passes its bytes on
- * unchanged as a stand-in of the same size, so no second object is made or
- * destroyed; the function called destroys the argument, or, when the call is
- * played back, the hook does.
+ * Whether a hook takes the parameter as its bytes: the object comes itself,
+ * in registers, though copying or destroying it isn't trivial. The hook passes
+ * its bytes on unchanged as a stand-in of the same size, so no second object
+ * is made or destroyed; the function called destroys it where the function
+ * called destroys its by-value arguments, or, when the call is played back,
+ * the hook does.
  */
 template <class A>
 constexpr bool passed_bits_v() {
-#if defined(_MSC_VER)
-  if constexpr (std::is_reference_v<A> || !std::is_class_v<Plain<A>> || writable_v<A> || is_pointer_like_v<A>)
-    return false;
-  else
-    return !indirect_v<A>() && !std::is_trivially_destructible_v<Plain<A>>;
-#else
-  return false;
-#endif
+  return arg_mode<A>() == 2;
 }
+
+/** The by-value parameter types of a hooked function that calibration didn't settle how this toolchain passes. */
+template <class Params>
+struct Unsettled;
+template <class... A>
+struct Unsettled<std::tuple<A...>> {
+  static std::string names() {
+    std::string out;
+    ((arg_mode<A>() == -1 ? (void)(out += (out.empty() ? "" : ", ") + type_name(typeid(Plain<A>))) : (void)0), ...);
+    return out;
+  }
+};
 
 /** The bytes of a by-value argument a hook passes on unchanged: trivially copyable, so the ABI passes it alike. */
 template <class T>
@@ -1550,10 +1520,14 @@ void destroy_one(V& v) {
     (void)v;
 }
 
-/** On MSVC the function called destroys its by-value arguments, so a played-back call's hook does. */
+/**
+ * Where the function called destroys its by-value arguments (MSVC's ABI, as
+ * calibration measured), a played-back call's hook does, since the function
+ * doesn't run.
+ */
 template <class... A, class... V>
 void destroy_played_back(V&... v) {
-#if defined(_MSC_VER)
+#if REPLAY_CALLEE_DESTROYS
   (destroy_one<A>(v), ...);
 #else
   ((void)v, ...);
@@ -1574,7 +1548,7 @@ struct Hook<P, R (C::*)(A...)> {
   R call_original(typename HookParamOf<A>::type... a) { return original(this, static_cast<typename HookParamOf<A>::type&&>(a)...); }
 #endif
 
-  R replacement(typename HookParamOf<A>::type... a) {
+  REPLAY_HOOK_ENTRY R replacement(typename HookParamOf<A>::type... a) {
     const std::array<View, sizeof...(A) + 1> views{view_of<A>(param_of<A>(a))..., View{}};
     return run_hooked<R>(
         id, this, args_json(param_of<A>(a)...), views.data(),
@@ -1597,7 +1571,7 @@ struct Hook<P, R (C::*)(A...) const> {
   R call_original(typename HookParamOf<A>::type... a) const { return original(this, static_cast<typename HookParamOf<A>::type&&>(a)...); }
 #endif
 
-  R replacement(typename HookParamOf<A>::type... a) const {
+  REPLAY_HOOK_ENTRY R replacement(typename HookParamOf<A>::type... a) const {
     const std::array<View, sizeof...(A) + 1> views{view_of<A>(param_of<A>(a))..., View{}};
     return run_hooked<R>(
         id, this, args_json(param_of<A>(a)...), views.data(),
@@ -1615,7 +1589,7 @@ struct Hook<P, R (*)(A...)> {
   static inline const char* id = nullptr;
   static inline R (*original)(typename HookParamOf<A>::type...) = nullptr;
 
-  static R replacement(typename HookParamOf<A>::type... a) {
+  REPLAY_HOOK_ENTRY static R replacement(typename HookParamOf<A>::type... a) {
     const std::array<View, sizeof...(A) + 1> views{view_of<A>(param_of<A>(a))..., View{}};
     return run_hooked<R>(
         id, nullptr, args_json(param_of<A>(a)...), views.data(),
@@ -1644,6 +1618,7 @@ Entry hooked_method(const char* id, const char* cls) {
   }
   e.replacement = code_address(&H::replacement);
   e.original = reinterpret_cast<void**>(&H::original);
+  e.unsettled = Unsettled<typename Traits<decltype(P)>::Params>::names();
   return e;
 }
 
@@ -1677,7 +1652,7 @@ struct CtorHook {
 #endif
 
   // By-value arguments are passed on as they came, as for a method's hook.
-  void* replacement(typename HookParamOf<A>::type... a) {
+  REPLAY_HOOK_ENTRY void* replacement(typename HookParamOf<A>::type... a) {
     void* self = this;
     const char* chosen = nullptr;
     if (!passing()) {
@@ -1711,7 +1686,7 @@ struct CopyCtorHook {
   void call_original(Source other) { original(this, static_cast<Source>(other)); }
 #endif
 
-  void* replacement(Source other) {
+  REPLAY_HOOK_ENTRY void* replacement(Source other) {
     call_original(static_cast<Source>(other));
     constructed(Move, this, &other);
     return this;
@@ -1786,6 +1761,7 @@ Entry hooked_constructor(const char* id, const char* cls, const char* new_id = "
                   ctor_hook<C, 1, A...>(plain_id, new_form, new_array_form),
                   ctor_hook<C, 2, A...>(plain_id, new_form, new_array_form),
                   ctor_hook<C, 3, A...>(plain_id, new_form, new_array_form)};
+  e.unsettled = Unsettled<std::tuple<A...>>::names();
   return e;
 }
 
@@ -1801,7 +1777,7 @@ struct AssignHook {
   T& call_original(Source other) { return original(this, static_cast<Source>(other)); }
 #endif
 
-  T& replacement(Source other) {
+  REPLAY_HOOK_ENTRY T& replacement(Source other) {
     T& result = call_original(static_cast<Source>(other));
     assigned(Move, this, &other);  // after the assignment, so that checks see the result
     return result;

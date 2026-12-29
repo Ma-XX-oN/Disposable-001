@@ -4,9 +4,9 @@ The fixed template for every Python test (REPLAY.md "Build and run
 protocol"). Reads the recording from REPLAY_RECORDING, installs the import
 hook (implementation view only), runs the recording's `imports` in a namespace
 of its own, from the repository root (the working directory), evaluates
-`setup` there, runs the recording, evaluates `teardown`, and writes
-REPLAY_RESULT. The recording's names resolve in that namespace, as code
-written after its imports would see them.
+`setup` there, runs the recording, evaluates `teardown` if the run passed,
+and writes REPLAY_RESULT. The recording's names resolve in that namespace, as
+code written after its imports would see them.
 
 Exit status: 0 PASS, 1 FAIL, 2 ERROR, 3 INCOMPLETE.
 """
@@ -89,7 +89,7 @@ def main(argv):
     engine.run()
   except replay_engine.RecordingError as e:  # an ERROR: no teardown (REPLAY.md, `init`)
     return write({'status': 'ERROR', 'reason': 'invalid_recording', 'message': str(e)})
-  if init.get('teardown'):
+  if init.get('teardown') and engine.failure is None:  # nor after a FAIL: only after a PASS
     try:
       eval(init['teardown'], namespace)  # pylint: disable=eval-used
     except Exception:  # pylint: disable=broad-except

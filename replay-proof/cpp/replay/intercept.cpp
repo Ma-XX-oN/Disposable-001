@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "frida-gum.h"
+#include "replay_gum.hpp"
 #include "replay_internal.h"
 
 #ifdef _WIN32
@@ -74,25 +75,7 @@ std::vector<void*> functions_named(const std::string& id) {
 }
 
 // ---- `new T(...)`, `new T[n]` or a plain construction? (REPLAY.md "Constructions in calls") ----
-
-guint64 sp_of(const GumCpuContext* c) {
-#if defined(__aarch64__) || defined(_M_ARM64)
-  return c->sp;
-#else
-  return c->rsp;
-#endif
-}
-
-/** The first argument as the call arrived: the size an operator new is asked for. */
-guint64 first_arg(const GumCpuContext* c) {
-#if defined(__aarch64__) || defined(_M_ARM64)
-  return c->x[0];
-#elif defined(_WIN32)
-  return c->rcx;
-#else
-  return c->rdi;
-#endif
-}
+// An operator new's first argument, as the call arrived (first_arg), is the size it's asked for.
 
 /** The target of the call instruction that ends at `ret`, or null if it's indirect. */
 gpointer call_target(gpointer ret) {
@@ -436,32 +419,16 @@ int made_by_new(const void* self, void* const* ctors, std::size_t n) {
   return 0;
 }
 
-const void* return_slot(bool member, bool plain) {
+const void* return_slot(int where) {
   GumInvocationContext* ic = gum_interceptor_get_current_invocation();
   if (!ic) return nullptr;
-  const GumCpuContext* cpu = ic->cpu_context;  // the registers as the call arrived
-  (void)member, (void)plain;
-#if defined(__x86_64__) || defined(_M_X64)
-#if defined(_MSC_VER)
-  // A member function: `this` in rcx, the pointer second; a free function: the pointer first.
-  return reinterpret_cast<const void*>(member ? cpu->rdx : cpu->rcx);
-#elif defined(_WIN32)
-  return reinterpret_cast<const void*>(cpu->rcx);  // MinGW: the pointer comes first, before `this`
-#else
-  return reinterpret_cast<const void*>(cpu->rdi);  // System V: the pointer comes first, before `this`
-#endif
-#elif defined(_M_ARM64)
-  // MSVC on arm64, measured, and as Microsoft documents it: a member
-  // function's pointer comes in x1, after `this`; a free function's in x8 for
-  // a plain aggregate too large for registers, as AAPCS64 has it, and in x0,
-  // before the arguments, for any other class.
-  if (member) return reinterpret_cast<const void*>(cpu->x[1]);
-  return reinterpret_cast<const void*>(plain ? cpu->x[8] : cpu->x[0]);
-#elif defined(__aarch64__)
-  return reinterpret_cast<const void*>(cpu->x[8]);  // AAPCS64: the indirect result register
-#else
-  return nullptr;  // an untested ABI: bound at first use
-#endif
+  // The registers as the call arrived; which one holds the pointer is what
+  // calibration measured for the result's key and size (result_where):
+  // rdx with MSVC on x64 for a member function, after `this`, rcx for a free
+  // one; rdi on x86-64 System V and rcx with MinGW, before `this`; x8 on
+  // arm64, except with MSVC, x1 for a member function and x0 for a free one
+  // returning a class that isn't a plain aggregate.
+  return reinterpret_cast<const void*>(register_value(ic->cpu_context, where));
 }
 
 Json caller_frames() {

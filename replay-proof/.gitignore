@@ -1,3 +1,4 @@
 cpp/replay/.devkit/
+cpp/replay/.calibration/
 results-*.json
 __pycache__/

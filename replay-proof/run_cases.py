@@ -26,13 +26,22 @@ class Prefix(str):
   """An expected string that the actual one need only start with."""
 
 
+class Contains(str):
+  """An expected string that the actual one need only contain."""
+
+
 # C++ builds with MSVC on Windows unless CXX names another compiler, such as MinGW's.
 MSVC = os.name == 'nt' and not os.environ.get('CXX')
+MINGW = os.name == 'nt' and bool(os.environ.get('CXX'))
+GCC = os.path.basename(os.environ.get('CXX', '')).startswith('g++')  # Ubuntu's, macOS's g++-14, MinGW's
+ARM64 = platform.machine().lower() in ('arm64', 'aarch64')
 
 
 # name, code state, recording, view, expected fields ('a.b' looks inside),
-# and whether init's marker files must exist afterwards: True for both, or
-# 'no-teardown' for setup's alone, after an ERROR found mid-run
+# and whether init's marker files are checked afterwards: True for setup's,
+# and teardown's exactly when the case expects a PASS, since teardown runs
+# only after one; or 'no-teardown' for setup's alone, after an ERROR found
+# mid-run
 PY_CASES = [
   ('1 surface, all written', 'written', 'stack', 'surface',
    {'status': 'PASS', 'verified': 5}, True),
@@ -538,10 +547,88 @@ PY_STAGE3E = STAGE3E + [
    {'status': 'PASS', 'verified': 6, 'real_calls': 1, 'played_back': 2, 'checks_run': 3, 'checks_skipped': 1}, True),
 ]
 
+# Stage 3f (C++): the calibration. Every C++ case runs on the facts it
+# measured for the toolchain; these change what it finds. A seventh field
+# holds the case's own environment.
+CPP_STAGE3F = [
+  # Without -fno-ipa-stack-alignment, GCC on x86-64 Linux calls
+  # Slots::operator[](int) from Shelf::push misaligned; calibration finds it,
+  # and the hooks realign. MinGW's GCC 15.2 keeps the alignment even so.
+  ('122 GCC\'s stack alignment left reduced: the hooks realign', 'written', 'shelf-check', 'implementation',
+   {'status': 'PASS', 'verified': 6, 'real_calls': 3, 'checks_run': 4,
+    'calibration.realign_hooks': GCC and sys.platform.startswith('linux') and not ARM64}, True,
+   {'REPLAY_PROOF_KEEP_IPA_STACK_ALIGNMENT': '1'}),
+  # Only longjmp to try: MSVC's unwinds, running a destructor of a frame it
+  # leaves, so nothing is left to come back with.
+  ('123 the signal\'s way back only longjmp', 'written', 'stack', 'implementation',
+   {'status': 'ERROR', 'reason': 'platform_check_failed',
+    'message': Prefix('platform_check_failed: on this toolchain')} if MSVC else
+   {'status': 'PASS', 'calibration.jump': 'setjmp'}, False, {'REPLAY_CALIBRATION_JUMPS': 'setjmp'}),
+  # A wrong fact, put in by hand: a member function's result pointer taken to
+  # come where `this` does, for a 24-byte class with a copy constructor of its
+  # own. Replay's self-check binds its Ticket to the wrong object and fails.
+  ('124 a wrong fact: the self-check fails', 'written', 'stack', 'implementation',
+   {'status': 'ERROR', 'reason': 'platform_check_failed',
+    'message': Contains('self-check of a member function\'s result by value')}, False,
+   {'REPLAY_CALIBRATION_FAKE': 'result member 24 23=' + ('rcx' if MSVC and not ARM64 else 'x0' if ARM64 else
+                                                        'rdx' if MINGW else 'rsi')}),
+]
+
 CASES = {'python': PY_CASES + FAILURE_CASES + PY_STAGE2 + PY_STAGE3A + PY_STAGE3B + PY_STAGE3C + PY_STAGE3D
                    + PY_STAGE3E,
          'cpp': CPP_CASES + FAILURE_CASES + CPP_STAGE2 + CPP_STAGE3A + CPP_STAGE3B + CPP_STAGE3C + CPP_STAGE3D
-                + CPP_STAGE3E}
+                + CPP_STAGE3E + CPP_STAGE3F}
+
+
+def expected_facts():
+  """What calibration measures on this toolchain, as REPLAY.md documents it: case 121's expectations.
+
+  Results and arguments for a class with a user-provided copy constructor
+  (key 24) and one with a user-provided destructor only (key 21).
+  """
+  if MSVC:
+    member, free = ('x1', 'x0') if ARM64 else ('rdx', 'rcx')
+  elif MINGW:
+    member = free = 'rcx'
+  else:
+    member = free = 'x8' if ARM64 else 'rdi'
+  return {
+      'jump': 'context' if os.name == 'nt' else 'setjmp',
+      'calls_aligned': True,
+      'callee_destroys': MSVC,
+      'result member 24 23': member,  # a 24-byte class with a user copy constructor, from a member function
+      'result free 24 23': free,      # ... from a free one
+      'by_address 24 7': 1,           # an 8-byte one, by value: by address everywhere
+      'by_address 21 7': 0 if MSVC else 1,  # an 8-byte one with a user destructor: MSVC passes it in a register
+      'by_address 21 23': 1,
+  }
+
+
+def calibration_facts():
+  """Case 121: the facts calibration measured for the implementation view, against expected_facts()."""
+  probe = run_case('cpp', CPP_CASES[1])  # case 2: any implementation run reports its calibration
+  fp = field(probe.get('result', {}), 'calibration.fingerprint')
+  path = os.path.join(HERE, 'cpp', 'replay', '.calibration', f'{fp}.json')
+  problems = [] if probe['ok'] else ['case 2 failed: ' + '; '.join(probe['problems'])]
+  facts = {}
+  if os.path.exists(path):
+    with open(path, encoding='utf-8') as f:
+      facts = json.load(f)['facts']
+  else:
+    problems.append(f'no facts kept for calibration {fp}')
+  got = {}
+  for name, want in expected_facts().items():
+    value = facts.get(name.split()[0])
+    if isinstance(value, dict):
+      value = value.get(name.split(' ', 1)[1])
+      if name.startswith('result ') and isinstance(value, int):
+        regs = facts.get('registers', [])
+        value = regs[value] if 0 <= value < len(regs) else {-1: 'no pointer', -2: 'unsettled'}.get(value, value)
+    got[name] = value
+    if value != want:
+      problems.append(f'{name}: expected {want!r}, got {value!r}')
+  return {'case': '121 calibration: the facts measured, as documented', 'ok': not problems, 'problems': problems,
+          'facts': got, 'fingerprint': fp}
 
 
 def field(result, path):
@@ -576,23 +663,30 @@ def language_env(lang):
 
 
 def run_case(lang, case):
-  name, state, recording, view, expected, markers = case
+  name, state, recording, view, expected, markers = case[:6]
+  extra_env = case[6] if len(case) > 6 else {}
   root = working_copy(lang, state)
   try:
     result, log = controller.run_view(root, os.path.join(root, 'recordings', recording + '.jsonl'),
-                                      view, language_env(lang))
+                                      view, dict(language_env(lang), **extra_env))
     problems = []
     for path, want in expected.items():
       got = field(result, path)
-      ok = got.startswith(want) if isinstance(want, Prefix) and isinstance(got, str) else got == want
+      if isinstance(want, Prefix) and isinstance(got, str):
+        ok = got.startswith(want)
+      elif isinstance(want, Contains) and isinstance(got, str):
+        ok = want in got
+      else:
+        ok = got == want
       if not ok:
         problems.append(f'{path}: expected {want!r}, got {got!r}')
     if markers:
-      for marker, wanted in (('setup.marker', True), ('teardown.marker', markers is True)):
+      teardown = markers is True and expected.get('status') == 'PASS'
+      for marker, wanted in (('setup.marker', True), ('teardown.marker', teardown)):
         present = os.path.exists(os.path.join(root, marker))
         if present != wanted:
           problems.append(f'{marker} missing: init did not run' if wanted else
-                          f'{marker} present: teardown ran after an ERROR')
+                          f'{marker} present: teardown ran after a FAIL or an ERROR')
     return {'case': name, 'state': state, 'recording': recording, 'view': view,
             'ok': not problems, 'problems': problems, 'result': result, 'log': log}
   finally:
@@ -625,6 +719,8 @@ def main():
   view = sys.argv[sys.argv.index('--view') + 1] if '--view' in sys.argv else None
   results = [run_case(lang, case) for case in CASES[lang] if view is None or case[3] == view]
   results.append(production(lang))
+  if lang == 'cpp' and view in (None, 'implementation'):
+    results.append(calibration_facts())
   failures = 0
   for r in results:
     status = r.get('result', {}).get('status', '')

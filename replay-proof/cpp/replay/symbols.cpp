@@ -78,7 +78,7 @@ std::string demangle(const char* mangled) {
   size_t z = name.find_first_not_of('_');
   if (z != std::string::npos && z > 1 && name[z] == 'Z') name = name.substr(z - 1);  // Mach-O's extra underscore
   int status = 0;
-  char* d = abi::__cxa_demangle(name.c_str(), nullptr, nullptr, &status);
+  char* d = ::abi::__cxa_demangle(name.c_str(), nullptr, nullptr, &status);  // cxxabi.h's, not replay::abi
   if (status != 0 || !d) return name;
   std::string out = d;
   std::free(d);

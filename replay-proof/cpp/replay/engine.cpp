@@ -32,18 +32,7 @@
 #include "frida-gum.h"
 #endif
 
-#if defined(_WIN32)
-#define WIN32_LEAN_AND_MEAN
-#define NOMINMAX
-#include <windows.h>
-#endif
-
 namespace replay {
-
-#if defined(_WIN32)
-static_assert(sizeof(CONTEXT) <= kContextSize && alignof(CONTEXT) <= 16, "Env::context holds no CONTEXT");
-void (*const capture_context)(void*) = reinterpret_cast<void (*)(void*)>(&RtlCaptureContext);
-#endif
 
 namespace {
 
@@ -171,9 +160,12 @@ Json counts(const char* status) {
   return r;
 }
 
+/** Writes the result, with the calibration this view was built with: its fingerprint, toolchain and choices. */
 void write(const Json& result) {
+  Json r = result;
+  r.set("calibration", Json::parse(REPLAY_CALIBRATION_SUMMARY));
   std::ofstream out(env("REPLAY_RESULT"));
-  out << result.dump() << "\n";
+  out << r.dump() << "\n";
 }
 
 /** Runs `teardown` once, if any; returns "" or what it threw. */
@@ -205,9 +197,7 @@ std::string run_teardown() {
   if (expected) r.set("expected", *expected);
   if (actual) r.set("actual", *actual);
   r.set("stack", frames);
-  std::string teardown_error = run_teardown();
-  if (!teardown_error.empty()) fail_error("teardown_failed", teardown_error);
-  write(r);
+  write(r);  // no teardown after a FAIL, as after an ERROR (REPLAY.md, `init`)
   std::fflush(nullptr);
   std::_Exit(1);
 }
@@ -584,21 +574,17 @@ void on_signal(void* where) {
     std::fputs("replay: the not-implemented signal reached no hook or harness\n", stderr);
     std::abort();
   }
-#if defined(_WIN32)
-  // Windows' longjmp unwinds like an exception, running the destructors of
-  // the frames it leaves, such as a skeleton's by-value argument; on x64,
-  // zeroing its jump buffer's Frame stopped that, but on arm64 the jump then
-  // crashed (STATUS_BAD_FUNCTION_TABLE), even with no hooks. RtlRestoreContext
-  // with no exception record restores the registers RtlCaptureContext took
-  // without unwinding, on x64 and arm64 alike, so the jump runs no destructors
-  // (REPLAY.md "C++ objects and constructors", the not-implemented signal;
-  // probes/msvc-arm64).
-  Env* env = s.envs.back();
-  env->jumped = 1;
-  RtlRestoreContext(reinterpret_cast<CONTEXT*>(env->context), nullptr);
-  std::abort();  // not reached
+  // Back to the innermost mark, the way calibration chose for this view: the
+  // first it found to return there without running a destructor of a frame
+  // it leaves, such as a skeleton's by-value argument (REPLAY.md "C++ objects
+  // and constructors", the not-implemented signal). Windows' longjmp unwinds,
+  // so there it's RtlRestoreContext; on arm64 that longjmp crashed
+  // (STATUS_BAD_FUNCTION_TABLE) with its jump buffer's Frame zeroed, the way
+  // that stopped it unwinding on x64 (probes/msvc-arm64).
+#if REPLAY_JUMP_CONTEXT
+  jump_context(*s.envs.back());
 #else
-  std::longjmp(s.envs.back()->buf, 1);
+  jump_setjmp(*s.envs.back());
 #endif
 }
 
@@ -762,7 +748,7 @@ void check_names(const Json& rec) {
 std::string type_name(const std::type_info& type) {
 #if defined(__GNUC__) || defined(__clang__)
   int status = 0;
-  char* d = abi::__cxa_demangle(type.name(), nullptr, nullptr, &status);
+  char* d = ::abi::__cxa_demangle(type.name(), nullptr, nullptr, &status);  // cxxabi.h's, not replay::abi
   std::string out = status == 0 && d ? d : type.name();
   std::free(d);
   return out;
@@ -1193,6 +1179,12 @@ Replay::Replay(std::function<void()> setup, std::function<void()> teardown, cons
   for (const ExceptionEntry& x : map.exceptions) s.exceptions[x.path] = &x;
   for (const Json& rec : s.records) check_names(rec);
   replay_handler = on_signal;
+  for (const Entry& e : map.entries)
+    if (e.hooked && !e.unsettled.empty())
+      fail_error("platform_check_failed",
+                 e.id + " takes " + e.unsettled + " by value, and calibration didn't settle how this toolchain passes " +
+                     "a class of its kind and size, so it can't be hooked: " +
+                     Json::parse(REPLAY_CALIBRATION_SUMMARY)["toolchain"].s);
   std::string failures = install_hooks(map);
   if (!failures.empty()) fail_error("hook_install_failed", failures);
 

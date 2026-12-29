@@ -1,4 +1,4 @@
-# Replay proof: the current design, stages 1, 2, 3a, 3b, 3c, 3d and 3e
+# Replay proof: the current design, stages 1, 2, 3a, 3b, 3c, 3d, 3e and 3f
 
 A throwaway experiment for RepoWorkflow's
 [REPLAY.md](https://github.com/Ma-XX-oN/RepoWorkflow/blob/fix-csv-ticket-state/REPLAY.md):
@@ -205,6 +205,40 @@ Stage 3e covers what stage 3d left, and the user's decisions of 2026-12-28:
   alignment that function needs, and the hook that replaces it needs the
   ABI's (Shelf's `push` calling Slots' `operator[]`, cases 105 and 112).
 
+Stage 3f replaces the C++ engine's rules written per toolchain with facts it
+measures (the user's "Rosetta Stone", 2026-12-28), and follows the user's
+decision of 2026-12-29 on `teardown`:
+
+- calibration (`cpp/replay/calibrate.cpp`, `calibrate.py`): each view's
+  build compiles Replay's calibration program with the view's compiler and
+  flags and runs its probe groups, each in a process of its own, before it
+  compiles the runner, with the facts measured in a header
+  (`replay_calibration_<view>.h`): where a class returned by value arrives,
+  how a by-value class argument comes and who destroys it, whether a call
+  within a file keeps the ABI's stack alignment, and which way back for the
+  not-implemented signal skips the destructors of the frames it leaves. The
+  probe classes have every kind `replay_abi.hpp` tells apart, at every size
+  from 1 to 72 bytes and four larger ones, in variants that differ only by
+  what C++'s traits can't show; where variants disagree, the kind and size
+  are unsettled: a result is bound at its first use, and a function taking
+  one by value can't be hooked. Where calls within a file arrive misaligned,
+  the hooks realign their stack;
+- the facts are kept in `cpp/replay/.calibration/`, by a fingerprint of the
+  toolchain, the view and Replay's C++ sources, so each toolchain is measured
+  once; a fact that differs from the last calibration of the same compiler
+  and target is reported;
+- the implementation view's calibration ends with Replay's self-check
+  (`cpp/replay/selfcheck/`): a recording on Replay's own probe classes, run
+  in that view with the facts just measured, which checks names with
+  operators and templates, every kind of `new`, results bound through the
+  register measured, and a played-back call taking a class with a destructor
+  by value;
+- a fact Replay needs that doesn't hold, with no fallback, or a self-check
+  that doesn't pass, makes the build an ERROR `platform_check_failed`; each
+  C++ result names the calibration its view was built with;
+- `teardown` runs only after a PASS: a FAIL leaves the code under test in as
+  unknown a state as an ERROR (case 13).
+
 MinGW: every case builds and runs with MSYS2's MinGW-w64 GCC and Clang, in
 CI (a `windows-latest` job each) and locally. Put `C:\msys64\mingw64\bin`
 (GCC) or `C:\msys64\clang64\bin` (Clang) first on `PATH`, set
@@ -252,7 +286,7 @@ view:
 | 10 | written | stack-bad-name | implementation | ERROR: Python `unknown_name`; C++ `map_build_failed`, since the generated map doesn't compile |
 | 11 | array-skeleton / written | array | surface | FAIL `not_implemented` / PASS |
 | 12 | broken | stack | both | INCOMPLETE |
-| 13 | cases 1 to 5 | | | `init`'s setup and teardown ran, teardown also after a FAIL |
+| 13 | cases 1 to 5 | | | `init`'s setup ran, and its teardown after a PASS only (since stage 3f; before, after a FAIL too) |
 | 14 | written | | production | Python: Replay neither importable nor loaded. C++: no Replay or frida-gum code in the binary |
 | 15 | written | stack-extra-call | implementation | FAIL `unexpected_call`, interaction 2, call 1 |
 | 16 | written | stack-wrong-function | implementation | FAIL `call_mismatch`, interaction 2, call 1 |
@@ -360,5 +394,9 @@ view:
 | 118 | written | maker | implementation | C++ only: PASS: free functions' by-value results bound, at first use or through the hidden pointer |
 | 119 | maker-skeleton | maker | implementation | C++ only: PASS, the free functions played back |
 | 120 | maker-other | maker | implementation | C++ only: FAIL `receiver_mismatch`, interaction 3, call 2: another `Wrapped` asked |
+| 121 | | | implementation | C++ only: the facts calibration measured, as REPLAY.md documents them for this toolchain |
+| 122 | written | shelf-check | implementation | C++ only: PASS built without `-fno-ipa-stack-alignment`; with GCC on x86-64 Linux, calibration makes the hooks realign |
+| 123 | written | stack | implementation | C++ only, the signal's way back limited to `longjmp`: with MSVC ERROR `platform_check_failed`, since it runs destructors; elsewhere PASS |
+| 124 | written | stack | implementation | C++ only, a wrong fact put in by hand (`REPLAY_CALIBRATION_FAKE`): ERROR `platform_check_failed`, the self-check failing |
 
 Run one language: `python run_cases.py <python|cpp>`.
