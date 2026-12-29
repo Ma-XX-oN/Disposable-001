@@ -102,10 +102,16 @@ struct State {
   void* signal_where = nullptr;
   std::function<void()> teardown;
   bool in_init = false;  // Replay's own calls (init, checks, building): hooks pass them through
-  // The top-level call Replay is making, until its function's hook, if it has
-  // one, is reached: that one call isn't the code under test's, so the hook
-  // passes it through, and the calls made inside it are matched as usual.
+  // The top-level call Replay is making, while it runs: its function's hook,
+  // if it has one, passes that one call through, since it isn't the code
+  // under test's, and the calls made inside it are matched as usual. A
+  // constructor can reach two hooks for one construction: on macOS Clang
+  // doesn't make the complete-object constructor (Itanium's C1) an alias of
+  // the base-object one (C2) but calls it, so a constructor hook on the same
+  // object passes too.
   const char* own_call = nullptr;
+  bool own_seen = false;          // its hook has passed it through
+  const void* own_self = nullptr; // the object it was called on, or is building
   // The copies a top-level {"copy": name} argument made, by name: the code
   // under test calls its copy, which the recording lists under the name.
   std::map<std::string, const void*> copy_aliases;
@@ -629,6 +635,8 @@ void run_record(int index) {
   push_env(&env);
   if (REPLAY_SETJMP(env) == 0) {
     s.own_call = e.id.c_str();
+    s.own_seen = false;
+    s.own_self = nullptr;
     try {
       if (e.ctor) {
         obj = e.construct(args, err);
@@ -893,8 +901,12 @@ CallState begin_call(const char* id, const void* self, const Json& args, bool ct
   State& s = st();
   if (s.depth > 0 || s.top < 0 || s.in_init) return CallState{};
   if (s.own_call && std::strcmp(id, s.own_call) == 0) {  // Replay's own top-level call
-    s.own_call = nullptr;
-    return CallState{};
+    if (!s.own_seen) {
+      s.own_seen = true;
+      s.own_self = self;
+      return CallState{};
+    }
+    if (ctor && self == s.own_self) return CallState{};  // the constructor's other variant, on the same object
   }
   if (s.pending.active) unconfirmed();  // a copy or move must happen before the next call
   int index = static_cast<int>(s.cursor);
