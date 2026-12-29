@@ -48,10 +48,6 @@
 
 #include "json.h"
 
-#if defined(_MSC_VER)
-#pragma warning(disable : 4611)  // setjmp with C++ objects: Replay's jumps skip no destructors
-#endif
-
 namespace replay {
 
 template <class T>
@@ -878,11 +874,43 @@ View out_view(Held<P>& h) {
 
 // ---- the engine (engine.cpp) ----------------------------------------------------
 
-/** A place the not-implemented signal can jump back to. */
+#if defined(_WIN32)
+/** Room for a CONTEXT, of the largest kind Replay is built for, x64's (engine.cpp checks). */
+constexpr std::size_t kContextSize = 1232;
+/** RtlCaptureContext, through a pointer, so that this header needn't include windows.h (engine.cpp). */
+extern void (*const capture_context)(void* context);
+#endif
+
+/**
+ * A place the not-implemented signal can jump back to (REPLAY.md "C++
+ * objects and constructors", the signal). On Windows, a context
+ * RtlCaptureContext took, which the signal restores with RtlRestoreContext
+ * and no exception record: the registers come back without unwinding, so no
+ * destructor runs. Windows' longjmp unwinds, and on arm64 it crashed with its
+ * jump buffer's Frame zeroed, the way that stopped it on x64. Elsewhere,
+ * setjmp and longjmp, which don't unwind.
+ */
 struct Env {
+#if defined(_WIN32)
+  alignas(16) unsigned char context[kContextSize];
+  volatile int jumped = 0;
+#else
   std::jmp_buf buf;
+#endif
   unsigned gum_state = 0;
 };
+
+/**
+ * Marks a place for the signal to come back to, as setjmp does: 0 now, and
+ * nonzero when the signal comes back. Expand it in the function whose frame
+ * stays alive while the code it protects runs, never in a helper that returns
+ * first.
+ */
+#if defined(_WIN32)
+#define REPLAY_SETJMP(env) ((env).jumped = 0, ::replay::capture_context((env).context), (env).jumped)
+#else
+#define REPLAY_SETJMP(env) setjmp((env).buf)
+#endif
 void push_env(Env* env);
 void pop_env();
 void save_gum(Env* env);     // frida-gum's invocation state; no-ops without interception
@@ -1384,7 +1412,7 @@ R run_hooked(const char* id, const void* self, const Json& args, const View* vie
   Env env;
   save_gum(&env);
   push_env(&env);
-  if (setjmp(env.buf) == 0) {
+  if (REPLAY_SETJMP(env) == 0) {
     try {
       if constexpr (std::is_void_v<R>) {
         original();

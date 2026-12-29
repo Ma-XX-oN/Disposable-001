@@ -32,7 +32,18 @@
 #include "frida-gum.h"
 #endif
 
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#endif
+
 namespace replay {
+
+#if defined(_WIN32)
+static_assert(sizeof(CONTEXT) <= kContextSize && alignof(CONTEXT) <= 16, "Env::context holds no CONTEXT");
+void (*const capture_context)(void*) = reinterpret_cast<void (*)(void*)>(&RtlCaptureContext);
+#endif
 
 namespace {
 
@@ -249,7 +260,7 @@ bool own_comparison(F&& compare) {
   Env env;
   save_gum(&env);
   push_env(&env);
-  if (setjmp(env.buf) == 0) {
+  if (REPLAY_SETJMP(env) == 0) {
     same = compare();
     pop_env();
     s.in_init = previous;
@@ -406,7 +417,7 @@ void run_checks(const Json& form, const void* subject, const std::string& name, 
     Env env;
     save_gum(&env);
     push_env(&env);
-    if (setjmp(env.buf) == 0) {
+    if (REPLAY_SETJMP(env) == 0) {
       try {
         got = e.call(const_cast<void*>(target), args, err);
       } catch (...) {
@@ -567,20 +578,22 @@ void on_signal(void* where) {
     std::fputs("replay: the not-implemented signal reached no hook or harness\n", stderr);
     std::abort();
   }
-#if defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))
-  // On x64 Windows MSVC's longjmp unwinds like an exception, running the
-  // destructors of the frames it leaves, such as a skeleton's by-value
-  // argument, or not, depending on the exception model and on noexcept. With
-  // the buffer's Frame zeroed it restores the registers without unwinding, as
-  // on every other ABI, so the jump never runs them (REPLAY.md "C++ objects
-  // and constructors", the not-implemented signal). MinGW's setjmp passes a
-  // frame too, though its longjmp ran no destructors either way when
-  // measured; Frame is zeroed there as well. Not on arm64: there a longjmp
-  // with Frame zeroed still runs destructors, then crashes
-  // (STATUS_BAD_FUNCTION_TABLE), even with no hooks (probes/msvc-arm64).
-  reinterpret_cast<_JUMP_BUFFER*>(&s.envs.back()->buf)->Frame = 0;
-#endif
+#if defined(_WIN32)
+  // Windows' longjmp unwinds like an exception, running the destructors of
+  // the frames it leaves, such as a skeleton's by-value argument; on x64,
+  // zeroing its jump buffer's Frame stopped that, but on arm64 the jump then
+  // crashed (STATUS_BAD_FUNCTION_TABLE), even with no hooks. RtlRestoreContext
+  // with no exception record restores the registers RtlCaptureContext took
+  // without unwinding, on x64 and arm64 alike, so the jump runs no destructors
+  // (REPLAY.md "C++ objects and constructors", the not-implemented signal;
+  // probes/msvc-arm64).
+  Env* env = s.envs.back();
+  env->jumped = 1;
+  RtlRestoreContext(reinterpret_cast<CONTEXT*>(env->context), nullptr);
+  std::abort();  // not reached
+#else
   std::longjmp(s.envs.back()->buf, 1);
+#endif
 }
 
 void run_record(int index) {
@@ -614,7 +627,7 @@ void run_record(int index) {
   Env env;
   save_gum(&env);
   push_env(&env);
-  if (setjmp(env.buf) == 0) {
+  if (REPLAY_SETJMP(env) == 0) {
     s.own_call = e.id.c_str();
     try {
       if (e.ctor) {

@@ -10,7 +10,8 @@ Stage 1 covers a Stack on an Array, REPLAY.md's own example:
 - the surface and implementation views of one contract;
 - the call-and-play-back rule: Replay calls the real function, and plays the
   call back when it raises the not-implemented signal (in C++, a call that
-  `longjmp`s back to the hook);
+  jumps back to the hook: with `longjmp`, or since stage 3e on Windows with
+  `RtlRestoreContext`);
 - `set`/`get` names and a dotted member name, a result written as a call,
   the end check, `init`, and `symbol-table` (C++);
 - a C++ header generated from the recording (`cpp/replay/replay_gen.py`);
@@ -91,7 +92,7 @@ Stage 3d, part 1a, covers a Plan on a Geo:
   constructor, comes by address;
 - C++: the not-implemented signal's jump never runs destructors, since with
   MSVC the jump buffer's `Frame` is zeroed, without which MSVC's `longjmp`
-  unwinds;
+  unwinds (since stage 3e, Windows restores a captured context instead);
 - both: a played-back result of an abstract type, built as the class `type`
   names, and an ERROR without `type`.
 
@@ -194,8 +195,15 @@ Stage 3e covers what stage 3d left, and the user's decisions of 2026-12-28:
 - `note` in place of `description`;
 - Windows on arm64 (a `windows-11-arm` job), with a probe of MSVC's arm64
   ABI (`probes/msvc-arm64/`): a member function's hidden return pointer in
-  `x1`, a free function's in `x8` or `x0`, and the signal's `longjmp` with
-  its `Frame` zeroed.
+  `x1`, a free function's in `x8` or `x0`; `longjmp` unwinds there, and with
+  its `Frame` zeroed it runs the destructors and then crashes, so on Windows
+  the signal now jumps back with `RtlRestoreContext` to a context
+  `RtlCaptureContext` captured, which restores the registers without
+  unwinding, with MSVC and MinGW alike;
+- GCC: both views built with `-fno-ipa-stack-alignment`, since GCC otherwise
+  calls a function it has compiled in the same file with only the stack
+  alignment that function needs, and the hook that replaces it needs the
+  ABI's (Shelf's `push` calling Slots' `operator[]`, cases 105 and 112).
 
 MinGW: every case builds and runs with MSYS2's MinGW-w64 GCC and Clang, in
 CI (a `windows-latest` job each) and locally. Put `C:\msys64\mingw64\bin`
@@ -222,8 +230,9 @@ frida-gum).
   `this` (MSVC: always, for a member function, with `this` first); by-value
   arguments follow the Itanium rules, as on Linux; the global `operator new`
   is the C++ runtime DLL's export; and the C runtime's `longjmp` runs no
-  destructors, whether or not the jump buffer's `Frame` is zeroed, which the
-  signal does there too.
+  destructors, whether or not the jump buffer's `Frame` is zeroed (since
+  stage 3e the signal jumps with `RtlRestoreContext` there too, as with
+  MSVC).
 
 Each case lays one code state (`<lang>/stages/<state>/`) over the code under
 test (`<lang>/src/`) in a fresh working copy and runs one recording in one

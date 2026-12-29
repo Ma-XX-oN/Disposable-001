@@ -31,7 +31,8 @@ jobs:
           - {os: windows-11-arm, lang: python, cxx: '', arch: arm64}
           - {os: windows-11-arm, lang: cpp, cxx: '', arch: arm64}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    # arm64's C++ cases took over an hour in run 52422813540 (cancelled at 60).
+    timeout-minutes: ${{ matrix.arch == 'arm64' && 120 || 60 }}
     steps:
       - uses: actions/checkout@v4
         with:
