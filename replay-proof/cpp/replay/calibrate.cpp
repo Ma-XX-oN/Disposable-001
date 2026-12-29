@@ -273,6 +273,44 @@ class Private {
  public:
   unsigned char first() const { return b[0]; }
 };
+// The kinds trivial for calls whose members can all be floating point, which
+// an ABI may then return in floating-point registers (AArch64's composite
+// types), as their floating-point variants: with a user constructor, private
+// members, or a copy assignment of its own.
+template <class F, int C>
+struct CtorFloating {
+  CtorFloating() {
+    for (F& x : f) x = F{};
+  }
+  F f[C];
+};
+template <class F, int C>
+class PrivateFloating {
+  F f[C];
+
+ public:
+  F first() const { return f[0]; }
+};
+template <class F, int C>
+struct AssignFloating {
+  F f[C];
+  AssignFloating& operator=(const AssignFloating& o) {
+    for (int k = 0; k < C; ++k) f[k] = o.f[k];
+    return *this;
+  }
+};
+template <class F, int C>
+struct CtorAssignFloating {
+  CtorAssignFloating() {
+    for (F& x : f) x = F{};
+  }
+  CtorAssignFloating& operator=(const CtorAssignFloating& o) {
+    for (int k = 0; k < C; ++k) f[k] = o.f[k];
+    return *this;
+  }
+  F f[C];
+};
+
 template <std::size_t N>
 struct Assign {
   unsigned char b[N];
@@ -437,6 +475,10 @@ static_assert(key_v<HasCopy<8>> == (kAggregate | kTriviallyDestructible | kTrivi
 static_assert(key_v<HasMove<8>> == (kAggregate | kTriviallyDestructible), "HasMove");
 static_assert(key_v<HasCopyDtor<8>> == (kAggregate | kTriviallyCopyAssignable), "HasCopyDtor");
 static_assert(key_v<HasMoveDtor<8>> == kAggregate, "HasMoveDtor");
+static_assert(key_v<CtorFloating<double, 2>> == key_v<Ctor<16>> && key_v<PrivateFloating<double, 2>> == key_v<Ctor<16>> &&
+                  key_v<AssignFloating<double, 2>> == key_v<Assign<16>> &&
+                  key_v<CtorAssignFloating<double, 2>> == key_v<CtorAssign<16>>,
+              "the floating-point variants have their kinds' keys");
 
 // ---- where a by-value result arrives -------------------------------------------
 
@@ -527,12 +569,22 @@ void add_results(const char* variant, bool with_static, std::index_sequence<I...
   add_result<K<256>>(variant, with_static);
 }
 
+template <template <class, int> class K, class F>
+void add_floating_kind(const char* variant, bool with_static) {
+  add_result<K<F, 1>>(variant, with_static);
+  add_result<K<F, 2>>(variant, with_static);
+  add_result<K<F, 3>>(variant, with_static);
+  add_result<K<F, 4>>(variant, with_static);
+}
+
+/** One to four members of type F: in a plain aggregate, and in each other kind trivial for calls. */
 template <class F>
 void add_floating(const char* variant) {
-  add_result<Floating<F, 1>>(variant, true);
-  add_result<Floating<F, 2>>(variant, true);
-  add_result<Floating<F, 3>>(variant, true);
-  add_result<Floating<F, 4>>(variant, true);
+  add_floating_kind<Floating, F>(variant, true);
+  add_floating_kind<CtorFloating, F>(variant, true);
+  add_floating_kind<PrivateFloating, F>(variant, true);
+  add_floating_kind<AssignFloating, F>(variant, false);
+  add_floating_kind<CtorAssignFloating, F>(variant, false);
 }
 
 template <std::size_t... I>
