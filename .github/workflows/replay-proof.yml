@@ -82,6 +82,9 @@ jobs:
         if: always()
         with:
           name: replay-proof-${{ matrix.lang }}-${{ matrix.os }}-${{ matrix.cxx || 'default' }}
-          path: replay-proof/results-*.json
+          # The results, and each toolchain's calibration: the facts it measured (stage 3f).
+          path: |
+            replay-proof/results-*.json
+            replay-proof/cpp/replay/.calibration/*.json
           retention-days: 7
           if-no-files-found: warn

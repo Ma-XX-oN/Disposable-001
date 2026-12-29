@@ -365,6 +365,7 @@ def main(argv):
     facts, problems = merge(view, toolchain, raw, jumps)
     fake(facts)
     data = {'fingerprint': fp, 'view': view, 'toolchain': toolchain, 'jumps': jumps,
+            'fake': os.environ.get('REPLAY_CALIBRATION_FAKE', ''),
             'measured': datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'),
             'facts': stored(facts), 'problems': problems, 'raw': raw}
     if view == 'implementation' and not problems:
@@ -383,8 +384,8 @@ def main(argv):
       except (OSError, ValueError):
         continue
       t = d.get('toolchain', {})
-      if (d.get('view') == view and d.get('jumps') == jumps and d['fingerprint'] != fp
-          and all(t.get(k) == toolchain.get(k) for k in ('compiler', 'target', 'path'))):
+      if (d.get('view') == view and d.get('jumps') == jumps and d.get('fake', '') == data['fake']
+          and d['fingerprint'] != fp and all(t.get(k) == toolchain.get(k) for k in ('compiler', 'target', 'path'))):
         same.append((d.get('measured', ''), d))
     if same:
       previous = max(same, key=lambda x: x[0])[1]

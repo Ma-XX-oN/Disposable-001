@@ -440,20 +440,28 @@ static_assert(key_v<HasMoveDtor<8>> == kAggregate, "HasMoveDtor");
 
 // ---- where a by-value result arrives -------------------------------------------
 
+// Each probe takes eight integer arguments, which the calls pass as 1 to 8, so
+// that every argument register holds a known value rather than whatever the
+// caller left there, and only the hidden pointer, if there is one, can hold
+// the local's address. Without them, GCC 14 on macOS left a free function's
+// results of one kind unsettled, as when a second register holds that address.
+#define REPLAY_PROBE_PARAMS long long, long long, long long, long long, long long, long long, long long, long long
+#define REPLAY_PROBE_ARGS 1, 2, 3, 4, 5, 6, 7, 8
+
 template <class P>
-P free_result() {
+P free_result(REPLAY_PROBE_PARAMS) {
   return P{};
 }
 
 struct Host {
   int tag = 0;
   template <class P>
-  P member_result() {
+  P member_result(REPLAY_PROBE_PARAMS) {
     (void)tag;
     return P{};
   }
   template <class P>
-  static P static_result() {
+  static P static_result(REPLAY_PROBE_PARAMS) {
     return P{};
   }
 };
@@ -466,17 +474,17 @@ Host host;
 // `into` in rdx with MSVC, as if it were the pointer.
 template <class P>
 REPLAY_NOINLINE void call_free(const void** local_at) {
-  P local = free_result<P>();
+  P local = free_result<P>(REPLAY_PROBE_ARGS);
   *local_at = &local;
 }
 template <class P>
 REPLAY_NOINLINE void call_member(const void** local_at) {
-  P local = host.member_result<P>();
+  P local = host.member_result<P>(REPLAY_PROBE_ARGS);
   *local_at = &local;
 }
 template <class P>
 REPLAY_NOINLINE void call_static(const void** local_at) {
-  P local = Host::static_result<P>();
+  P local = Host::static_result<P>(REPLAY_PROBE_ARGS);
   *local_at = &local;
 }
 
