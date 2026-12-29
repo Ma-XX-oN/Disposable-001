@@ -567,16 +567,17 @@ void on_signal(void* where) {
     std::fputs("replay: the not-implemented signal reached no hook or harness\n", stderr);
     std::abort();
   }
-#if defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__) || defined(_M_ARM64))
+#if defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))
   // On x64 Windows MSVC's longjmp unwinds like an exception, running the
   // destructors of the frames it leaves, such as a skeleton's by-value
   // argument, or not, depending on the exception model and on noexcept. With
   // the buffer's Frame zeroed it restores the registers without unwinding, as
   // on every other ABI, so the jump never runs them (REPLAY.md "C++ objects
-  // and constructors", the not-implemented signal). On arm64 its unwind
-  // through the hooks' frames crashed (STATUS_BAD_FUNCTION_TABLE). MinGW's
-  // setjmp passes a frame too, though its longjmp ran no destructors either
-  // way when measured; Frame is zeroed there as well.
+  // and constructors", the not-implemented signal). MinGW's setjmp passes a
+  // frame too, though its longjmp ran no destructors either way when
+  // measured; Frame is zeroed there as well. Not on arm64: there a longjmp
+  // with Frame zeroed still runs destructors, then crashes
+  // (STATUS_BAD_FUNCTION_TABLE), even with no hooks (probes/msvc-arm64).
   reinterpret_cast<_JUMP_BUFFER*>(&s.envs.back()->buf)->Frame = 0;
 #endif
   std::longjmp(s.envs.back()->buf, 1);
@@ -752,15 +753,47 @@ std::string type_name(const std::type_info& type) {
 #endif
 }
 
-char32_t one_character(const char* s, std::size_t n) {
+char32_t one_character(const char* s, std::size_t n, char32_t max, const std::type_info& type) {
   const auto* u = reinterpret_cast<const unsigned char*>(s);
   std::size_t len = n == 0 ? 0 : u[0] < 0x80 ? 1 : (u[0] >> 5) == 0x6 ? 2 : (u[0] >> 4) == 0xE ? 3 : (u[0] >> 3) == 0x1E ? 4 : 0;
+  std::string name = type_name(type);
   if (len == 0 || len != n)
-    fail_error("invalid_recording", "a character takes a one-character string, not \"" + std::string(s, n) + "\"");
-  if (len == 1) return u[0];
-  char32_t c = u[0] & (0x7F >> len);
+    fail_error("invalid_recording", "a " + name + " holds one character, not \"" + std::string(s, n) + "\"");
+  char32_t c = len == 1 ? u[0] : u[0] & (0x7F >> len);
   for (std::size_t k = 1; k < len; ++k) c = (c << 6) | (u[k] & 0x3F);
+  if (c > max)
+    fail_error("invalid_recording", "\"" + std::string(s, n) + "\" doesn't fit in a " + name +
+                                        (max == 0x7F ? ", which holds an ASCII character" : ""));
   return c;
+}
+
+void bare_character(const std::string& written, const std::type_info& type) {
+  std::string name = type_name(type);
+  fail_error("invalid_recording", written + " where a " + name + " goes: a character is written with its type, as "
+                                      "{\"type\": \"" + name + "\", \"value\": " + written + "}");
+}
+
+Json character_json(long long code, long long max, const std::type_info& type) {
+  Json j = Json::object().set("type", type_name(type));
+  if (code < 0 || code > max || (code >= 0xD800 && code <= 0xDFFF)) return j.set("value", Json(code));
+  auto c = static_cast<unsigned long>(code);
+  std::string s;
+  if (c < 0x80) {
+    s += static_cast<char>(c);
+  } else if (c < 0x800) {
+    s += static_cast<char>(0xC0 | (c >> 6));
+    s += static_cast<char>(0x80 | (c & 0x3F));
+  } else if (c < 0x10000) {
+    s += static_cast<char>(0xE0 | (c >> 12));
+    s += static_cast<char>(0x80 | ((c >> 6) & 0x3F));
+    s += static_cast<char>(0x80 | (c & 0x3F));
+  } else {
+    s += static_cast<char>(0xF0 | (c >> 18));
+    s += static_cast<char>(0x80 | ((c >> 12) & 0x3F));
+    s += static_cast<char>(0x80 | ((c >> 6) & 0x3F));
+    s += static_cast<char>(0x80 | (c & 0x3F));
+  }
+  return j.set("value", Json(s));
 }
 
 std::string describe(std::exception_ptr e) {

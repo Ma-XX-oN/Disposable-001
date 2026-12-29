@@ -451,9 +451,10 @@ const void* return_slot(bool member, bool plain) {
   return reinterpret_cast<const void*>(cpu->rdi);  // System V: the pointer comes first, before `this`
 #endif
 #elif defined(_M_ARM64)
-  // MSVC on arm64, measured: a member function's pointer comes in x1, after
-  // `this`; a free function's in x8 for a plain aggregate, as AAPCS64 has it,
-  // and in x0, before the arguments, for any other class.
+  // MSVC on arm64, measured, and as Microsoft documents it: a member
+  // function's pointer comes in x1, after `this`; a free function's in x8 for
+  // a plain aggregate too large for registers, as AAPCS64 has it, and in x0,
+  // before the arguments, for any other class.
   if (member) return reinterpret_cast<const void*>(cpu->x[1]);
   return reinterpret_cast<const void*>(plain ? cpu->x[8] : cpu->x[0]);
 #elif defined(__aarch64__)

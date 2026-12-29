@@ -2,8 +2,8 @@
 {"fn": "K", "ctor": {"set": "k"}, "note": "the Kinds whose contract this is"}
 {"obj": {"get": "k"}, "fn": "K.sum", "pargs": [1, 2, 3, 4, 5], "result": 15}
 {"obj": {"get": "k"}, "fn": "K.scale", "pargs": [1.5, 2], "result": 3.0}
-{"obj": {"get": "k"}, "fn": "K.next", "pargs": ["a"], "result": "b"}
-{"obj": {"get": "k"}, "fn": "K.wide", "pargs": ["é"], "result": "ê"}
+{"obj": {"get": "k"}, "fn": "K.next", "pargs": [{"type": "char", "value": "a"}], "result": {"type": "char", "value": "b"}}
+{"obj": {"get": "k"}, "fn": "K.wide", "pargs": [{"type": "char32_t", "value": "é"}], "result": {"type": "char32_t", "value": "ê"}}
 {"obj": {"get": "k"}, "fn": "K.length", "pargs": ["hello"], "result": 5}
 {"obj": {"get": "k"}, "fn": "K.label", "result": {"expected": "kinds", "compare": {"fn": "std::strcmp", "pargs": [{"actual": true}, {"expected": true}], "result": 0}}}
 {"obj": {"get": "k"}, "fn": "K.first", "pargs": ["two words"], "result": "two"}
@@ -22,7 +22,7 @@
 {"obj": {"get": "k"}, "fn": "K.lengthen", "pargs": [{"type": "Meters", "value": 2.5}], "result": {"type": "Meters", "value": 5.0}}
 {"obj": {"get": "k"}, "fn": "K.paint", "pargs": [{"symbol": "Color::red"}], "result": {"symbol": "Color::green"}}
 {"obj": {"get": "k"}, "fn": "K.prefix", "pargs": ["abc", 3], "result": "abc"}
-{"obj": {"get": "k"}, "fn": "K.next", "pargs": [97], "result": 98, "note": "a character written as its code"}
+{"obj": {"get": "k"}, "fn": "K.next", "pargs": [{"type": "char", "value": 97}], "result": {"type": "char", "value": 98}, "note": "a character written as its code"}
 {"obj": {"get": "k"}, "fn": "K.count", "pargs": [{"type": "std::vector<int>", "value": [3, 1]}], "result": 2, "note": "braces: the elements 3 and 1"}
 {"obj": {"get": "k"}, "fn": "K.lengthen", "pargs": [{"type": "Meters", "pargs": [1.5]}], "result": {"type": "Meters", "pargs": [3.0]}}
 {"obj": {"get": "k"}, "fn": "K.check", "pargs": [12], "exception": {"type": "Overflow", "value": [12]}, "note": "an exception that is not a std::exception"}

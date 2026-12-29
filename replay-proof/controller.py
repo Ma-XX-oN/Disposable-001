@@ -60,6 +60,13 @@ def outcome(result):
   return {k: result.get(k) for k in ('status', 'reason', 'interaction', 'call')}
 
 
+def in_words(o):
+  """An outcome in words, such as `FAIL result_mismatch at interaction 3`."""
+  what = ' '.join(o[k] for k in ('status', 'reason') if o.get(k))
+  where = ', '.join(f'{k} {o[k]}' for k in ('interaction', 'call') if o.get(k) is not None)
+  return f'{what} at {where}' if where else what
+
+
 def run_view(root, recording, view, env=None):
   """Run one view; return (validated result, command log).
 
@@ -106,8 +113,8 @@ def run_view(root, recording, view, env=None):
       if outcome(without) != outcome(result):
         where = result if result['status'] != 'PASS' else without
         result = {'status': 'FAIL', 'reason': 'check_side_effect',
-                  'message': f'the runs with and without check calls end differently: with them '
-                             f'{outcome(result)}, without them {outcome(without)}',
+                  'message': f'the runs with and without check calls end differently: '
+                             f'{in_words(outcome(result))} with them, {in_words(outcome(without))} without them',
                   'interaction': where.get('interaction'), 'with_checks': result, 'without_checks': without}
   return result, log
 

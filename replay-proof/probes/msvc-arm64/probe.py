@@ -5,8 +5,9 @@ Usage: python probe.py [arm64|x64]
 Compiles ret.cpp (where a class result goes) and args.cpp (how a class is
 passed by value) to assembly listings and prints each function's
 instructions on one line, then builds and runs unwind.cpp (whether longjmp
-runs destructors). Needs Visual Studio's tools for the architecture, found by
-vswhere; x64 is for trying the probe on an x64 machine.
+runs destructors) and restore.cpp (whether RtlRestoreContext jumps back
+without unwinding). Needs Visual Studio's tools for the architecture, found
+by vswhere; x64 is for trying the probe on an x64 machine.
 """
 
 import os
@@ -53,13 +54,14 @@ def functions(asm):
 def main():
   arch = sys.argv[1] if len(sys.argv) > 1 else 'arm64'
   work = tempfile.mkdtemp(prefix=f'msvc-{arch}-probe-')
-  for f in ('ret.cpp', 'args.cpp', 'unwind.cpp'):
+  for f in ('ret.cpp', 'args.cpp', 'unwind.cpp', 'restore.cpp'):
     shutil.copy(os.path.join(HERE, f), work)
   bat = os.path.join(work, 'build.bat')
   with open(bat, 'w', encoding='utf-8') as f:
     f.write(f'@call "{vcvars(arch)}" >nul\n'
             '@cl /nologo /O1 /EHsc /std:c++17 /FA /c ret.cpp args.cpp || exit /b 1\n'
-            '@cl /nologo /Od /EHsc /std:c++17 unwind.cpp || exit /b 1\n')
+            '@cl /nologo /Od /EHsc /std:c++17 unwind.cpp || exit /b 1\n'
+            '@cl /nologo /Od /Ob0 /EHsc /std:c++17 restore.cpp || exit /b 1\n')
   proc = subprocess.run(['cmd', '/c', bat], cwd=work, capture_output=True, text=True, check=False)
   print((proc.stdout + proc.stderr).strip())
   if proc.returncode != 0:
@@ -69,9 +71,9 @@ def main():
     with open(os.path.join(work, listing), encoding='utf-8', errors='replace') as f:
       for fn in functions(f.read()):
         print(fn)
-  for variant in ([], ['zeroed']):
-    print('=== unwind.exe', *variant)
-    run = subprocess.run([os.path.join(work, 'unwind.exe'), *variant], capture_output=True, text=True, check=False)
+  for exe, variant in (('unwind.exe', []), ('unwind.exe', ['zeroed']), ('restore.exe', [])):
+    print(f'=== {exe}', *variant)
+    run = subprocess.run([os.path.join(work, exe), *variant], capture_output=True, text=True, check=False)
     print(run.stdout.rstrip() + f'\nexit {run.returncode:#x}')
   return 0
 

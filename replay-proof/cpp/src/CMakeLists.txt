@@ -16,7 +16,7 @@ foreach(config "" _DEBUG _RELEASE _RELWITHDEBINFO _MINSIZEREL)
 endforeach()
 
 set(CODE fixed_array.cpp stack.cpp connection.cpp ticket.cpp pool.cpp client.cpp keeper.cpp meter.cpp gauge.cpp depot.cpp borrower.cpp
-         kinds.cpp recorder.cpp geo.cpp plan.cpp chooser.cpp shop.cpp shelf.cpp)
+         kinds.cpp recorder.cpp geo.cpp plan.cpp chooser.cpp shop.cpp shelf.cpp maker.cpp)
 # Both views are built without optimisation or inlining: the implementation
 # view so that every call can be hooked, and both so that a skeleton's call
 # to replay_not_implemented() isn't a tail call, which would hide the
@@ -25,6 +25,14 @@ if(MSVC)
   set(NO_OPT /Od /Ob0)
 else()
   set(NO_OPT -O0 -fno-inline)
+  # GCC calls a function it has compiled in the same file with only the stack
+  # alignment that function needs (-fipa-stack-alignment, on by default), and
+  # a hook that replaces it needs the ABI's 16 bytes: without this, Ubuntu's
+  # GCC 13 and 14 called Slots::operator[](int) from Shelf::push with rsp 8
+  # off, and its hook faulted on an aligned SSE store.
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    list(APPEND NO_OPT -fno-ipa-stack-alignment)
+  endif()
 endif()
 
 # Production: the shipped program, optimised, with nothing from Replay.

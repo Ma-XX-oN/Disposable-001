@@ -60,8 +60,9 @@ Stage 3c covers a Recorder on Kinds, and changes how every recording works:
 - C++ values made as the program would make them: the generated header holds,
   for each value the recording writes, the code that makes it (a literal, a
   braced list, `T{...}` or `T(...)`) and compares it with `operator==`; every
-  integer and floating-point type, characters as a string or a number, string
-  views, a string view of a library's own, standard containers, braces versus
+  integer and floating-point type, characters (written as a string or a
+  number until stage 3e, and since then only with their type), string views,
+  a string view of a library's own, standard containers, braces versus
   parentheses, and an explicit constructor;
 - `compare`: a call whose result is checked in place of `==`, with the
   placeholders `{"actual": true}`, `{"expected": true}` and `{"value": true}`:
@@ -181,6 +182,15 @@ Stage 3e covers what stage 3d left, and the user's decisions of 2026-12-28:
   user's Stack example, on the C++ Shelf and the Python Stack, whose `peek`
   reads through a dependency without the recording listing those calls, and
   is skipped while that dependency is a skeleton (cases 111 to 113);
+- characters written only with their type, `{"type": "char", "value": "a"}`
+  (C++): a bare string or number where one goes is an ERROR, as are two
+  characters and one a `char` can't hold, and a failure report writes a
+  character the same way (cases 73 and 114 to 117);
+- a `set` on what a free function returns by value (C++, Maker): with MSVC a
+  small plain aggregate comes back in registers, so it is bound at its first
+  use, and a class with a copy constructor of its own comes back through a
+  hidden pointer on every ABI, so a call on another object is caught (cases
+  118 to 120);
 - `note` in place of `description`;
 - Windows on arm64 (a `windows-11-arm` job), with a probe of MSVC's arm64
   ABI (`probes/msvc-arm64/`): a member function's hidden return pointer in
@@ -293,7 +303,7 @@ view:
 | 70 | written | kinds-opaque | surface | C++ only: ERROR `map_build_failed`: a value of a type with no `operator==` checked |
 | 71 | written | kinds-bad-import | surface | ERROR `invalid_recording`: an import that isn't an include or import statement |
 | 72 | written | kinds-missing-import | surface | C++: INCOMPLETE `import_build_failed`; Python: ERROR `import_failed` |
-| 73 | written | kinds-bad-char | surface | C++ only: ERROR `invalid_recording`: two characters where a `char` goes |
+| 73 | written | kinds-bad-char | surface | C++ only: ERROR `invalid_recording`: a bare string where a `char` goes (two characters until stage 3e) |
 | 74 | written | kinds-compare-wrong | surface | FAIL `result_mismatch`, interaction 2: a `compare` that fails (C++ `std::strcmp`, Python `math.isclose`) |
 | 75 | written | kinds-bad-symbol | surface | ERROR `invalid_recording`: a `symbol` that is an expression, not a name |
 | 76 | written | kinds-range-wrong | surface | FAIL `result_mismatch`, interaction 2, `compare: 2`: the second bound of a range fails |
@@ -334,5 +344,12 @@ view:
 | 111 | written | shelf-check (C++), stack-check (Python) | surface | PASS: a record's own checks, 4 run |
 | 112 | written | shelf-check, stack-check | implementation | PASS: `peek`'s calls into its dependency aren't listed |
 | 113 | slots-skeleton (C++), array-skeleton (Python) | shelf-check, stack-check | implementation | PASS: the check through the skeleton skipped (3 run, 1 skipped) |
+| 114 | written | kinds-bare-number | surface | C++ only: ERROR `invalid_recording`: a bare number where a `char` goes, in a result |
+| 115 | written | kinds-two-chars | surface | C++ only: ERROR `invalid_recording`: two characters in a `char` |
+| 116 | written | kinds-wide-in-char | surface | C++ only: ERROR `invalid_recording`: a character a `char` can't hold |
+| 117 | written | kinds-char-wrong | surface | C++ only: FAIL `result_mismatch`, the actual `char` reported as `{"type": "char", "value": "b"}` |
+| 118 | written | maker | implementation | C++ only: PASS: free functions' by-value results bound, at first use or through the hidden pointer |
+| 119 | maker-skeleton | maker | implementation | C++ only: PASS, the free functions played back |
+| 120 | maker-other | maker | implementation | C++ only: FAIL `receiver_mismatch`, interaction 3, call 2: another `Wrapped` asked |
 
 Run one language: `python run_cases.py <python|cpp>`.

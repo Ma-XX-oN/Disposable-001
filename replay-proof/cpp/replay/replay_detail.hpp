@@ -93,6 +93,27 @@ struct BoundAny {
 inline BoundAny bound_any(const char* name) { return {name}; }
 
 /**
+ * A character type: char, wchar_t, char8_t, char16_t or char32_t. A recording
+ * writes a character with its type, {"type": "char", "value": "a"}, and a
+ * bare string or number where one goes is an ERROR (REPLAY.md "C++ objects
+ * and constructors", Values). signed char and unsigned char are integers.
+ */
+template <class T>
+struct IsChar : std::false_type {};
+template <> struct IsChar<char> : std::true_type {};
+template <> struct IsChar<wchar_t> : std::true_type {};
+#if defined(__cpp_char8_t)
+template <> struct IsChar<char8_t> : std::true_type {};
+#endif
+template <> struct IsChar<char16_t> : std::true_type {};
+template <> struct IsChar<char32_t> : std::true_type {};
+template <class T>
+constexpr bool is_char_v = IsChar<std::remove_cv_t<T>>::value;
+
+/** ERROR: a bare string or number, as `written`, where a character of `type` goes (engine.cpp). */
+[[noreturn]] void bare_character(const std::string& written, const std::type_info& type);
+
+/**
  * A number with a fraction, written both as a double and as a long double
  * literal: the one a program would write where a T goes, so a long double
  * keeps the digits a double can't hold.
@@ -105,6 +126,29 @@ constexpr auto real(double d, long double ld) {
   } else {
     (void)ld;
     return d;
+  }
+}
+
+/**
+ * A bare JSON number at a position of type T: the literal's own value, which
+ * converts as the literal would in the program. It stays a constant
+ * expression, so a braced list checks narrowing as the program's would, and
+ * an integer 0 stays a null pointer where only a null pointer converts.
+ * Where a character goes, an ERROR, since a character is written with its
+ * type.
+ */
+template <class T, class V>
+constexpr auto number(V n) {
+  using P = Plain<T>;
+  if constexpr (is_char_v<P>) {
+    bare_character(std::to_string(n), typeid(P));
+    return P{};
+  } else if constexpr (std::is_integral_v<V> && !std::is_convertible_v<V, P> &&
+                       std::is_convertible_v<std::nullptr_t, P>) {
+    if (n != 0) fail_error("invalid_recording", std::to_string(n) + " where a " + type_name(typeid(P)) + " goes");
+    return P(nullptr);
+  } else {
+    return n;
   }
 }
 
@@ -122,31 +166,48 @@ class Internal {
 
 // ---- values written in a recording: literals the generated code uses ------------
 
-template <class T>
-struct IsChar : std::false_type {};
-template <> struct IsChar<char> : std::true_type {};
-template <> struct IsChar<signed char> : std::true_type {};
-template <> struct IsChar<unsigned char> : std::true_type {};
-template <> struct IsChar<wchar_t> : std::true_type {};
-template <> struct IsChar<char16_t> : std::true_type {};
-template <> struct IsChar<char32_t> : std::true_type {};
-template <class T>
-constexpr bool is_char_v = IsChar<std::remove_cv_t<T>>::value;
-
-/** The code point of a one-character UTF-8 string; ERROR for anything else (engine.cpp). */
-char32_t one_character(const char* s, std::size_t n);
+/**
+ * The code point of a one-character UTF-8 string, which must be no more than
+ * `max`; ERROR for anything else, naming `type` (engine.cpp).
+ */
+char32_t one_character(const char* s, std::size_t n, char32_t max, const std::type_info& type);
 
 /**
- * A JSON string at a position of type T: a character literal where T is a
- * character type, otherwise the string literal itself, which then converts
- * as it would in the program.
+ * A bare JSON string at a position of type T: the string literal itself,
+ * which then converts as it would in the program. Where a character goes, an
+ * ERROR, since a character is written with its type.
  */
 template <class T, std::size_t N>
 decltype(auto) text(const char (&s)[N]) {
-  if constexpr (is_char_v<Plain<T>>)
-    return static_cast<Plain<T>>(one_character(s, N - 1));
-  else
+  using P = Plain<T>;
+  if constexpr (is_char_v<P>) {
+    bare_character("\"" + std::string(s, N - 1) + "\"", typeid(P));
+    return P{};
+  } else {
     return (s);
+  }
+}
+
+/**
+ * The string in a value written with its type, {"type": "T", "value": "..."}:
+ * where T is a character type, the one character it holds, which must fit in
+ * T, and in a char or char8_t, which hold UTF-8 code units, be ASCII;
+ * otherwise the string literal itself, as in T{"..."}.
+ */
+template <class T, std::size_t N>
+decltype(auto) typed_text(const char (&s)[N]) {
+  using P = Plain<T>;
+  if constexpr (is_char_v<P>) {
+    constexpr bool unit = std::is_same_v<P, char>
+#if defined(__cpp_char8_t)
+                          || std::is_same_v<P, char8_t>
+#endif
+        ;
+    constexpr char32_t max = unit ? 0x7F : static_cast<char32_t>(std::numeric_limits<P>::max());
+    return static_cast<P>(one_character(s, N - 1, max, typeid(P)));
+  } else {
+    return (s);
+  }
 }
 
 /** The element type of a container, for the elements of a braced list; void for anything else. */
@@ -192,14 +253,26 @@ constexpr bool writable_v = Writer<Plain<T>>::known;
 template <class T>
 Json write_json(const T& v);
 
+/**
+ * A character as a recording writes it, {"type": "char", "value": "a"}: the
+ * character itself when its code is a Unicode character no more than `max`,
+ * otherwise the code (engine.cpp).
+ */
+Json character_json(long long code, long long max, const std::type_info& type);
+
 template <class T>
 struct Writer<T, std::enable_if_t<std::is_arithmetic_v<T>>> {
   static constexpr bool known = true;
   static Json write(T v) {
     if constexpr (std::is_same_v<T, bool>) {
       return Json::boolean(v);
-    } else if constexpr (std::is_same_v<T, char>) {
-      return Json(std::string(1, v));
+    } else if constexpr (is_char_v<T>) {
+      constexpr bool unit = std::is_same_v<T, char>
+#if defined(__cpp_char8_t)
+                            || std::is_same_v<T, char8_t>
+#endif
+          ;
+      return character_json(static_cast<long long>(v), unit ? 0x7F : 0x10FFFF, typeid(T));
     } else if constexpr (std::is_integral_v<T>) {
       if constexpr (std::is_unsigned_v<T> && sizeof(T) >= sizeof(long long)) {
         if (v > static_cast<T>(std::numeric_limits<long long>::max())) return Json::number(static_cast<double>(v));
@@ -714,23 +787,42 @@ struct Ret {
 };
 
 /**
- * Whether Replay takes a T returned from a member function to come back
- * through a hidden pointer to the caller's object, rather than in registers.
- * MSVC: always, for a class. MinGW (GCC and Clang): a type that isn't trivial
- * for the purposes of calls, or not of 1, 2, 4 or 8 bytes, Windows x64's rule
- * for any function. x86-64 System V: a type that isn't trivial for
- * the purposes of calls, or larger than 16 bytes. arm64: a type that isn't
- * trivial for the purposes of calls, or larger than 64 bytes, since an
- * aggregate of up to four floating-point or vector members comes back in
- * registers whatever its size, and Replay can't tell one from another class
- * of that size; it binds the others at first use too (REPLAY.md "C++ objects
- * and constructors").
+ * Whether Replay takes a T returned by a member function (`member`) or by a
+ * free one to come back through a hidden pointer to the caller's object,
+ * rather than in registers.
+ *
+ * MSVC, as Microsoft documents its x64 and ARM64 conventions: from a member
+ * function, always, for a class; from a free function or a static member,
+ * unless it's a plain aggregate (an aggregate with a trivial copy assignment
+ * and destructor) of 1, 2, 4 or 8 bytes on x64, or of up to 64 bytes on
+ * arm64, which returns one of up to 16 bytes in registers, and one of up to
+ * four floating-point or vector members whatever its size. (A C++17
+ * aggregate may have a base class, which Microsoft's rules exclude; Replay
+ * can't tell.)
+ *
+ * MinGW (GCC and Clang): a type that isn't trivial for the purposes of calls,
+ * or not of 1, 2, 4 or 8 bytes, Windows x64's rule for any function. x86-64
+ * System V: a type that isn't trivial for the purposes of calls, or larger
+ * than 16 bytes. arm64: a type that isn't trivial for the purposes of calls,
+ * or larger than 64 bytes, since an aggregate of up to four floating-point or
+ * vector members comes back in registers whatever its size, and Replay can't
+ * tell one from another class of that size; it binds the others at first use
+ * too (REPLAY.md "C++ objects and constructors").
  */
 template <class T>
-constexpr bool returned_in_memory() {
+constexpr bool returned_in_memory(bool member) {
 #if defined(_MSC_VER)
-  return true;
+  constexpr bool plain =
+      std::is_aggregate_v<T> && std::is_trivially_copy_assignable_v<T> && std::is_trivially_destructible_v<T>;
+  if (member || !plain) return true;
+#if defined(_M_ARM64)
+  return sizeof(T) > 64;
 #else
+  constexpr std::size_t n = sizeof(T);
+  return !(n == 1 || n == 2 || n == 4 || n == 8);
+#endif
+#else
+  (void)member;
   constexpr bool trivial_for_calls =
       std::is_trivially_destructible_v<T> &&
       (std::is_trivially_copy_constructible_v<T> || std::is_trivially_move_constructible_v<T>);
@@ -1280,7 +1372,7 @@ R run_hooked(const char* id, const void* self, const Json& args, const View* vie
   const void* slot = nullptr;
   if constexpr (!std::is_void_v<R> && !std::is_reference_v<R> && !writable_v<R> && !is_pointer_like_v<R> &&
                 std::is_class_v<Plain<R>>) {
-    if constexpr (returned_in_memory<Plain<R>>()) {
+    if (returned_in_memory<Plain<R>>(self != nullptr)) {  // no receiver: a free function or a static member
       using T = Plain<R>;
       constexpr bool plain = std::is_aggregate_v<T> && std::is_trivially_copy_assignable_v<T> &&
                              std::is_trivially_destructible_v<T>;

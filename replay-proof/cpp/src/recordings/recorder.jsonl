@@ -3,8 +3,8 @@
 {"fn": "R", "pargs": [{"get": "k"}], "ctor": {"set": "r"}}
 {"obj": {"get": "r"}, "fn": "R.sum", "result": {"obj": {"get": "k"}, "fn": "K.sum", "pargs": [1, 2, 3, 4, 5], "result": 15}}
 {"obj": {"get": "r"}, "fn": "R.scale", "result": {"obj": {"get": "k"}, "fn": "K.scale", "pargs": [1.5, 2], "result": 3.0}}
-{"obj": {"get": "r"}, "fn": "R.next", "result": {"obj": {"get": "k"}, "fn": "K.next", "pargs": ["a"], "result": "b"}}
-{"obj": {"get": "r"}, "fn": "R.wide", "result": {"obj": {"get": "k"}, "fn": "K.wide", "pargs": ["é"], "result": "ê"}}
+{"obj": {"get": "r"}, "fn": "R.next", "result": {"obj": {"get": "k"}, "fn": "K.next", "pargs": [{"type": "char", "value": "a"}], "result": {"type": "char", "value": "b"}}}
+{"obj": {"get": "r"}, "fn": "R.wide", "result": {"obj": {"get": "k"}, "fn": "K.wide", "pargs": [{"type": "char32_t", "value": "é"}], "result": {"type": "char32_t", "value": "ê"}}}
 {"obj": {"get": "r"}, "fn": "R.length", "result": {"obj": {"get": "k"}, "fn": "K.length", "pargs": [{"value": "hello", "compare": {"fn": "std::strcmp", "pargs": [{"actual": true}, {"value": true}], "result": 0}}], "result": 5}}
 {"obj": {"get": "r"}, "fn": "R.label", "result": {"obj": {"get": "k"}, "fn": "K.label", "result": {"expected": "kinds", "compare": {"fn": "std::strcmp", "pargs": [{"actual": true}, {"expected": true}], "result": 0}}}}
 {"obj": {"get": "r"}, "fn": "R.first", "result": {"obj": {"get": "k"}, "fn": "K.first", "pargs": ["two words"], "result": "two"}}

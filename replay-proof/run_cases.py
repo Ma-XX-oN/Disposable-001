@@ -335,8 +335,8 @@ CPP_STAGE3C = [
    {'status': 'ERROR', 'reason': 'invalid_recording'}, False),
   ('72 an import that doesn\'t compile', 'written', 'kinds-missing-import', 'surface',
    {'status': 'INCOMPLETE', 'reason': 'import_build_failed'}, False),
-  ('73 two characters where a char goes', 'written', 'kinds-bad-char', 'surface',
-   {'status': 'ERROR', 'reason': 'invalid_recording'}, False),
+  ('73 a bare string where a char goes', 'written', 'kinds-bad-char', 'surface',
+   {'status': 'ERROR', 'reason': 'invalid_recording', 'message': Prefix('"a" where a char goes')}, False),
   ('74 a C string compared by strcmp with another', 'written', 'kinds-compare-wrong', 'surface',
    {'status': 'FAIL', 'reason': 'result_mismatch', 'interaction': 2}, False),
   ('75 a symbol that is an expression, not a name', 'written', 'kinds-bad-symbol', 'surface',
@@ -440,7 +440,9 @@ CALLBACK_CASES = [
 # Stage 3d-2 (C++): every kind of `new` (plain, nothrow, a class's own,
 # aligned, and new[] with a record per element) told from a plain
 # construction, and a std::unique_ptr with a deleter of its own, played back
-# from the function `from` names.
+# from the function `from` names. Stage 3e adds the rest of new[] (with a
+# count before the elements, by the default constructor, a class's own and
+# an aligned one) and a std::unique_ptr whose deleter is a function.
 SHOP_CASES = [
   ('92 Shop surface', 'written', 'shop', 'surface', {'status': 'PASS', 'verified': 14}, True),
   ('93 Shop implementation, all written', 'written', 'shop', 'implementation',
@@ -464,9 +466,14 @@ PY_STAGE3D += CALLBACK_CASES[:3] + [
    {'status': 'FAIL', 'reason': 'not_implemented', 'interaction': 3, 'actual.fn': 'less'}, False),
 ] + CALLBACK_CASES[3:]
 
-# Stage 3e: no teardown after an ERROR found mid-run, and Replay's own
-# top-level calls to functions other records name in calls (both languages);
-# the rest of new[] is in the Shop's cases above.
+# Stage 3e, in both languages: no teardown after an ERROR found mid-run;
+# Replay's own top-level calls to functions other records name in calls; a
+# virtual function named by the override that runs; a check that changes what
+# the code sees, found by running without checks; and a callable passed as a
+# copy, whose calls are listed under the original's name. C++ adds operators
+# and templates in identifiers (the Shelf on Slots), and characters written
+# only with their type; both add a record's own checks. The rest of new[] and
+# a function-pointer deleter are in the Shop's cases above.
 STAGE3E = [
   ('99 a name used before it is bound: an ERROR mid-run, no teardown', 'written', 'stack-unbound', 'surface',
    {'status': 'ERROR', 'reason': 'invalid_recording'}, 'no-teardown'),
@@ -501,6 +508,24 @@ CPP_STAGE3E = STAGE3E + [
    'implementation', {'status': 'PASS', 'verified': 6, 'real_calls': 3, 'played_back': 0, 'checks_run': 4}, True),
   ('113 a record\'s own check through a skeleton: skipped', 'slots-skeleton', 'shelf-check', 'implementation',
    {'status': 'PASS', 'verified': 6, 'real_calls': 1, 'played_back': 2, 'checks_run': 3, 'checks_skipped': 1}, True),
+  # A character is written with its type, {"type": "char", "value": "a"}.
+  ('114 a bare number where a char goes, in a result', 'written', 'kinds-bare-number', 'surface',
+   {'status': 'ERROR', 'reason': 'invalid_recording', 'message': Prefix('98 where a char goes')}, False),
+  ('115 two characters in a char', 'written', 'kinds-two-chars', 'surface',
+   {'status': 'ERROR', 'reason': 'invalid_recording', 'message': Prefix('a char holds one character')}, False),
+  ('116 a character a char can\'t hold', 'written', 'kinds-wide-in-char', 'surface',
+   {'status': 'ERROR', 'reason': 'invalid_recording', 'message': Prefix('"é" doesn\'t fit in a char')}, False),
+  ('117 a char result reported as a recording writes it', 'written', 'kinds-char-wrong', 'surface',
+   {'status': 'FAIL', 'reason': 'result_mismatch', 'interaction': 2, 'actual.result.type': 'char',
+    'actual.result.value': 'b'}, False),
+  # A set on what a free function returns by value: with MSVC a small plain
+  # aggregate comes back in registers, so it is bound at its first use.
+  ('118 free functions\' by-value results, all written', 'written', 'maker', 'implementation',
+   {'status': 'PASS', 'verified': 7, 'real_calls': 4, 'played_back': 0}, True),
+  ('119 free functions\' by-value results played back', 'maker-skeleton', 'maker', 'implementation',
+   {'status': 'PASS', 'verified': 7, 'real_calls': 2, 'played_back': 2}, True),
+  ('120 a free function\'s result through memory: another object asked', 'maker-other', 'maker', 'implementation',
+   {'status': 'FAIL', 'reason': 'receiver_mismatch', 'interaction': 3, 'call': 2}, False),
 ]
 PY_STAGE3E = STAGE3E + [
   ('103 the override a skeleton, at the surface', 'sides-skeleton', 'plan-virtual', 'surface',

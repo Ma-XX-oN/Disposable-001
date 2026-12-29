@@ -1,0 +1,3 @@
+{"surface": {"build": ["python", "build.py", "surface"], "run": ["python", "run.py", "surface"]}, "implementation": {"build": ["python", "build.py", "implementation"], "run": ["python", "run.py", "implementation"]}, "imports": ["#include \"kinds.h\""], "symbol-table": {"K": "Kinds::Kinds()", "K.next": "Kinds::next(char) const"}}
+{"fn": "K", "ctor": {"set": "k"}}
+{"obj": {"get": "k"}, "fn": "K.next", "pargs": [{"type": "char", "value": "a"}], "result": {"type": "char", "value": "c"}, "note": "next('a') is 'b': the report writes the char as a recording does"}

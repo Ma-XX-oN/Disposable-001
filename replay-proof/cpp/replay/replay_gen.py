@@ -242,16 +242,27 @@ def number(text):
   return text
 
 
+def literal(form, t=None):
+  """A JSON number as the literal a program would write where a t goes: a long double one keeps its digits."""
+  if t and any(c in form for c in '.eE'):  # a double, or a long double where one goes
+    return f'replay::real<{t}>({form}, {form}L)'
+  return number(form)
+
+
 def render(form, t=None):
-  """The C++ expression for a recorded value at a position of type t (None inside a construction)."""
+  """The C++ expression for a recorded value at a position of type t (None inside a construction).
+
+  A bare string or number goes through replay::text or replay::number, which
+  make it an ERROR where a character goes, since a character is written with
+  its type, {"type": "char", "value": "a"} (REPLAY.md "C++ objects and
+  constructors", Values).
+  """
   if isinstance(form, bool):
     return 'true' if form else 'false'
   if form is None:
     return 'nullptr'
   if isinstance(form, Num):
-    if t and any(c in form for c in '.eE'):  # a double, or a long double where one goes
-      return f'replay::real<{t}>({form}, {form}L)'
-    return number(form)
+    return f'replay::number<{t}>({literal(form, t)})' if t else literal(form)
   if isinstance(form, str):
     lit = c_string(form)
     return f'replay::text<{t}>({lit})' if t else lit
@@ -282,6 +293,10 @@ def render(form, t=None):
       return f'{"-" if v == "-Infinity" else ""}std::numeric_limits<{x}>::{limit}()'
     if isinstance(v, list):
       return f'{x}{{' + ', '.join(render(e, f'replay::Elem<{x}>') for e in v) + '}'
+    if isinstance(v, Num):  # the type is named, so a character's code is fine here (Num is a str: first)
+      return f'{x}{{{literal(v, x)}}}'
+    if isinstance(v, str):  # a character written with its type, or a string, as in T{"..."}
+      return f'{x}{{replay::typed_text<{x}>({c_string(v)})}}'
     return f'{x}{{{render(v, x)}}}'
   if 'epsilon' in form:
     return render(form['expected'], t)
