@@ -431,6 +431,49 @@ const void* return_slot(int where) {
   return reinterpret_cast<const void*>(register_value(ic->cpu_context, where));
 }
 
+namespace {
+
+SetjmpMark* fact_mark = nullptr;  // fact_registers' place to come back to
+bool fact_seen = false;
+guint64 fact_regs[abi::kRegisterCount];
+
+void on_fact_enter(GumInvocationContext* ic, gpointer) {
+  if (fact_seen) return;
+  for (int k = 0; k < abi::kRegisterCount; ++k) fact_regs[k] = register_value(ic->cpu_context, k);
+  fact_seen = true;
+}
+
+}  // namespace
+
+void fact_back() {
+#if REPLAY_JUMP_RESTORE
+  jump_restore(*fact_mark);
+#else
+  jump_longjmp(*fact_mark);
+#endif
+}
+
+bool fact_registers(void* code, void (*call)(), unsigned long long* regs) {
+  GumInterceptor* interceptor = gum_interceptor_obtain();
+  // Attached for good: the probe isn't called again, and a listener that
+  // never fires costs nothing.
+  GumInvocationListener* listener = gum_make_call_listener(on_fact_enter, nullptr, nullptr, nullptr);
+  if (gum_interceptor_attach(interceptor, code, listener, nullptr) != GUM_ATTACH_OK) return false;
+  fact_seen = false;
+  unsigned state = 0;
+  gum_interceptor_save(&state);
+  SetjmpMark mark;
+  fact_mark = &mark;
+  if (REPLAY_MARK_SETJMP(mark) == 0) {
+    call();  // doesn't return: the probe jumps back once entered
+  } else {
+    gum_interceptor_restore(&state);  // the jump skipped the probe's leave bookkeeping
+  }
+  fact_mark = nullptr;
+  for (int k = 0; k < abi::kRegisterCount; ++k) regs[k] = fact_regs[k];
+  return fact_seen;
+}
+
 Json caller_frames() {
   Json frames = Json::array();
   GumInvocationContext* ic = gum_interceptor_get_current_invocation();

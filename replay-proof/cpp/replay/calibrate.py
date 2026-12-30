@@ -74,9 +74,17 @@ def jump_candidates():
   return ['restore', 'longjmp'] if os.name == 'nt' else ['longjmp']
 
 
+def fakes():
+  """Proof only: the faked facts asked for, which a calibration is kept apart by."""
+  return ' | '.join(os.environ.get(k, '') for k in ('REPLAY_CALIBRATION_FAKE', 'REPLAY_CALIBRATION_FAKE_PROBE')
+                    if os.environ.get(k)) or ''
+
+
 def fake(facts):
   """Proof only: REPLAY_CALIBRATION_FAKE="result <member|free> <key> <size index>=<register>" overrides a measured
-  fact before the self-check runs, to show the self-check catches a wrong one."""
+  fact before the self-check runs, to show the self-check catches a wrong one. (REPLAY_CALIBRATION_FAKE_PROBE,
+  which calibrate.cpp reads, fakes a register the probes found, to show the check by writing through it refuses
+  it.)"""
   wanted = os.environ.get('REPLAY_CALIBRATION_FAKE')
   if wanted and 'result' in facts:
     name, value = wanted.split('=')
@@ -86,8 +94,8 @@ def fake(facts):
 
 def fingerprint(view, toolchain, jumps):
   h = hashlib.sha256()
-  h.update(json.dumps({'view': view, 'toolchain': toolchain, 'jumps': jumps,
-                       'fake': os.environ.get('REPLAY_CALIBRATION_FAKE', '')}, sort_keys=True).encode())
+  h.update(json.dumps({'view': view, 'toolchain': toolchain, 'jumps': jumps, 'fake': fakes()},
+                      sort_keys=True).encode())
   for name in SOURCES:
     with open(os.path.join(HERE, name), 'rb') as f:
       h.update(name.encode() + b'\0' + f.read())
@@ -163,9 +171,14 @@ def merge(view, toolchain, raw, jumps):
     results = {}
   registers = results.get('registers', [])
   seen = {}
-  for fn, key, size, variant, where in results.get('probes', []):
+  for fn, key, size, variant, where, verified in results.get('probes', []):
     kind = 'member' if fn == 'member' else 'free'  # a static member is called as a free function is
     seen.setdefault((kind, key, size_index(size)), []).append(where)
+    # A register found is a fact only if a marker written through it, as the
+    # probe returned, reached the caller's object (calibrate.cpp).
+    if verified is False:
+      problems.append(f'a {fn} function\'s {size}-byte result of kind {key} ({variant}) seemed to arrive through '
+                      f'{where}, but a marker written through {where} didn\'t reach the caller\'s object')
   table = {}
   for kind in ('member', 'free'):
     for key in range(KEYS):
@@ -366,7 +379,7 @@ def main(argv):
     facts, problems = merge(view, toolchain, raw, jumps)
     fake(facts)
     data = {'fingerprint': fp, 'view': view, 'toolchain': toolchain, 'jumps': jumps,
-            'fake': os.environ.get('REPLAY_CALIBRATION_FAKE', ''),
+            'fake': fakes(),
             'measured': datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'),
             'facts': stored(facts), 'problems': problems, 'raw': raw}
     if view == 'implementation' and not problems:

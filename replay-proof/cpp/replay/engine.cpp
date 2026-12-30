@@ -920,14 +920,22 @@ CallState begin_call(const char* id, const void* self, const Json& args, bool ct
   }
   const Json& want_args = exp["pargs"];
   bool same = want_args.a.size() == args.a.size();
+  std::string unbound;  // why an argument that is a name's first use can't say where the name is
   for (size_t k = 0; same && k < want_args.a.size(); ++k) {
     const Json& form = want_args.a[k];
     const View& view = views[k];
     if (form.has("copy") || form.has("move")) {  // the parameter must have been copied or moved from the name
       bool move = form.has("move");
       std::string name = form[move ? "move" : "copy"].s;
-      const void* from = lookup(name).ptr;
+      Name& source = lookup(name);
       auto it = view.identity ? s.constructions.find(view.identity) : s.constructions.end();
+      if (source.object && source.first_use && it != s.constructions.end() && it->second.first == move) {
+        // Not bound yet: returned with no pointer to it, and this copy or move
+        // is its first use, so the source of the copy or move is where it is.
+        source.ptr = it->second.second;
+        source.first_use = false;
+      }
+      const void* from = source.ptr;
       if (it == s.constructions.end() || it->second.first != move || it->second.second != from) {
         std::string what = it == s.constructions.end() ? "isn't a copy or a move of anything"
                            : it->second.second != from ? "was made from another object"
@@ -942,7 +950,17 @@ CallState begin_call(const char* id, const void* self, const Json& args, bool ct
       }
       ++s.confirmed;
     } else if (form.has("get")) {
-      const Name& n = lookup(form["get"].s);
+      Name& n = lookup(form["get"].s);
+      if (n.object && n.first_use) {  // not bound yet: returned with no pointer to it, and this is its first use
+        if (view.refers && view.identity) {  // a reference or pointer to it says where it is
+          n.ptr = view.identity;
+          n.first_use = false;
+        } else {
+          unbound = std::string(id) + ": argument " + std::to_string(k + 1) + " is the first use of " +
+                    form["get"].s + ", which came back with no pointer to it, and an argument passed by value is " +
+                    "a copy, so it can't say where " + form["get"].s + " is";
+        }
+      }
       same = n.object ? view.identity == n.ptr : bound_equals(n, view.addr, view.type, args.a[k]);
     } else if (form.has("set")) {  // out or in/out: only what goes in is checked here
       if (form.has("value")) same = value_equals(at(base, ".a", k), view.addr);
@@ -953,8 +971,9 @@ CallState begin_call(const char* id, const void* self, const Json& args, bool ct
   if (!same) {
     Json want = Json::object();
     want.set("fn", full_id(exp["fn"].s)).set("pargs", want_args);
-    fail("argument_mismatch", std::string(id) + " expected " + want_args.dump() + ", got " + args.dump(), label(index),
-         &want, &actual, caller_frames());
+    fail("argument_mismatch",
+         unbound.empty() ? std::string(id) + " expected " + want_args.dump() + ", got " + args.dump() : unbound,
+         label(index), &want, &actual, caller_frames());
   }
   s.constructions.clear();
   ++s.cursor;
@@ -1188,6 +1207,18 @@ Replay::Replay(std::function<void()> setup, std::function<void()> teardown, cons
   if (!failures.empty()) fail_error("hook_install_failed", failures);
 
   s.in_init = true;
+  // Calibration's facts, on the recording's own types (replay_detail.hpp,
+  // FactCheck): each checked once, before setup, so that no record runs on
+  // a fact that doesn't hold for a type it uses.
+  std::set<std::string> checked;
+  for (const Entry& e : map.entries)
+    for (const FactCheck& c : e.fact_checks)
+      if (checked.insert(c.key).second) {
+        std::string why = c.run();
+        if (!why.empty())
+          fail_error("platform_check_failed",
+                     why + ": " + Json::parse(REPLAY_CALIBRATION_SUMMARY)["toolchain"].s);
+      }
   try {
     setup();
   } catch (...) {

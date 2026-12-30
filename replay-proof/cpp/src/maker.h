@@ -24,13 +24,38 @@ struct Wrapped {
   int v;
 };
 
+/**
+ * A Wrapped in an aggregate whose own copy assignment and destructor are
+ * trivial, though its copy constructor isn't: with MSVC at /Od a free
+ * function returns it through a temporary, so no pointer to the caller's
+ * object arrives.
+ */
+struct Boxed {
+  Wrapped w;
+};
+
 /** @return {a, b}. */
 IntPair pair_of(int a, int b);
 
 /** @return Wrapped(v). */
 Wrapped wrap(int v);
 
-/** Uses what pair_of and wrap return. */
+/** @return Boxed{Wrapped(v)}. */
+Boxed box_of(int v);
+
+/** @return p.a * 10 + p.b. */
+int weigh(const IntPair& p);
+
+/** @return p->a + p->b. */
+int weigh_at(const IntPair* p);
+
+/** @return b's value. */
+int unbox(Boxed b);
+
+/** @return weigh(p), p taken by value. */
+int weigh_copy(IntPair p);
+
+/** Uses what pair_of, wrap and box_of return. */
 class Maker {
  public:
   Maker();
@@ -38,4 +63,10 @@ class Maker {
   int paired() const;
   /** @return The value of wrap(5). */
   int wrapped() const;
+  /** @return weigh() and weigh_at() of pair_of(3, 4), added: the pair's first use is a reference. */
+  int weighed() const;
+  /** @return unbox() of a copy of box_of(6): the box's first use is the copy's source. */
+  int copied() const;
+  /** @return weigh_copy() of pair_of(3, 4): the pair's first use is a by-value argument, a copy. */
+  int weighed_copy() const;
 };

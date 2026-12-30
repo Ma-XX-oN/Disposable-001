@@ -26,6 +26,7 @@
 #include <cmath>
 #include <csetjmp>
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <exception>
 #include <functional>
@@ -670,11 +671,13 @@ struct View {
   const void* addr = nullptr;      ///< the value itself
   const std::type_info* type = nullptr;
   Copier copy = nullptr;
+  bool refers = false;             ///< identity is what a reference or pointer refers to, not a by-value copy
 };
 
 template <class A, class V>
 View view_of(V& v) {
-  return {address_of<A>(v), &v, &typeid(Plain<A>), &typed_copy<Plain<A>>};
+  return {address_of<A>(v), &v, &typeid(Plain<A>), &typed_copy<Plain<A>>,
+          std::is_reference_v<A> || std::is_pointer_v<Plain<A>>};
 }
 
 /** A recorded argument Replay passes: a value it makes, a bound value or object, or a copy or move. */
@@ -1106,6 +1109,17 @@ struct CtorVariant {
   void** target = nullptr;    ///< where the variant's own code address goes, or null
 };
 
+/**
+ * A check, before the first record (implementation view), that a fact
+ * calibration measured on its probe classes holds for one of the recording's
+ * own types: `key` names the type and the fact, so that each is checked once;
+ * `run` returns "" when it holds, else what didn't.
+ */
+struct FactCheck {
+  std::string key;
+  std::function<std::string()> run;
+};
+
 struct Entry {
   std::string id;   ///< full function identifier, as in the recording
   std::string new_id;  ///< hooked constructor: its `new T::T(...)` identifier, when the recording names it
@@ -1126,6 +1140,8 @@ struct Entry {
   std::vector<CtorVariant> ctor_hooks;                           ///< hooked constructor: hook per variant
   /** Hooked: its by-value parameter types that calibration didn't settle how this toolchain passes, if any. */
   std::string unsettled;
+  /** Hooked: calibration's facts its hook relies on, checked on its own types before the first record. */
+  std::vector<FactCheck> fact_checks;
 };
 
 struct MemberEntry {
@@ -1299,6 +1315,89 @@ MemberEntry member(const char* cls, const char* name) {
 template <class T>
 int result_where(bool member) {
   return calibration::result_where[member ? 0 : 1][abi::key_v<T>][abi::size_index(sizeof(T))];
+}
+
+/** Whether a hook reads where an R it returns lands (run_hooked): a class returned by value, not a value Replay writes. */
+template <class R>
+constexpr bool class_by_value_v = !std::is_void_v<R> && !std::is_reference_v<R> && !writable_v<R> &&
+                                  !is_pointer_like_v<R> && std::is_class_v<Plain<R>>;
+
+// ---- calibration's facts, checked on the recording's own types --------------------
+//
+// Calibration measures where a class returned by value arrives on probe
+// classes, keyed by what C++'s traits show of a class and its size; a class
+// the traits can't tell apart from them, such as arm64's of doubles, could
+// still arrive another way. So before the first record, Replay calls a probe
+// of each class the hooks will return by value, built as the code under test
+// builds one, `T local = f();`, and checks that the register calibration
+// gives for the class's kind and size holds a pointer to `local` as the call
+// arrives. The probe never returns: it jumps back as soon as it's entered, so
+// no object of the code's is made, and none of its code runs.
+
+/**
+ * intercept.cpp: makes `call()`, which calls the probe at `code`, the probe
+ * jumping back (fact_back) once entered, and gives the registers that call
+ * arrived with, as abi::kRegisterNames orders them. False when the call
+ * wasn't seen.
+ */
+bool fact_registers(void* code, void (*call)(), unsigned long long* regs);
+/** intercept.cpp: back to fact_registers from a probe, the way calibration chose for the signal. */
+[[noreturn]] void fact_back();
+
+inline const void* fact_local = nullptr;  ///< the caller's object a probe's result is for
+
+#define REPLAY_FACT_PARAMS long long, long long, long long, long long, long long, long long, long long, long long
+#define REPLAY_FACT_ARGS 1, 2, 3, 4, 5, 6, 7, 8
+
+/** A member function returning T by value, as a probe; eight known arguments, as calibration's probes take. */
+template <class T>
+struct FactHost {
+  REPLAY_NOINLINE T member(REPLAY_FACT_PARAMS) { fact_back(); }
+};
+
+/** A free function returning T by value, as a probe. */
+template <class T>
+REPLAY_NOINLINE T fact_free(REPLAY_FACT_PARAMS) {
+  fact_back();
+}
+
+// The caller's object's address is taken in its own initializer, before the
+// call, which builds the result there when a pointer to it is passed.
+template <class T>
+REPLAY_NOINLINE void fact_call_member() {
+  FactHost<T> host;
+  T local = ((void)(fact_local = &local), host.member(REPLAY_FACT_ARGS));
+  (void)local;
+}
+
+template <class T>
+REPLAY_NOINLINE void fact_call_free() {
+  T local = ((void)(fact_local = &local), fact_free<T>(REPLAY_FACT_ARGS));
+  (void)local;
+}
+
+/** "" when calibration's fact for where a T returned by value lands holds for T itself, else what didn't. */
+template <class T>
+std::string result_fact_problem(bool member) {
+  int where = result_where<T>(member);
+  if (where < 0) return "";  // no pointer, or unsettled: bound at its first use, so there's no register to check
+  unsigned long long regs[abi::kRegisterCount] = {};
+  bool seen = member ? fact_registers(code_address(&FactHost<T>::member), &fact_call_member<T>, regs)
+                     : fact_registers(code_address(&fact_free<T>), &fact_call_free<T>, regs);
+  std::string what = type_name(typeid(T)) + ", returned by value from a " + (member ? "member" : "free") + " function";
+  if (!seen) return what + ": the probe's call wasn't seen";
+  if (regs[where] == static_cast<unsigned long long>(reinterpret_cast<std::uintptr_t>(fact_local))) return "";
+  return what + ", comes with a pointer to the caller's object in " + abi::kRegisterNames[where] +
+         ", as calibration measured for classes of its kind and size, but for " + type_name(typeid(T)) +
+         " itself the pointer isn't there";
+}
+
+/** The check of where a hook's by-value class result lands, for a function returning R. */
+template <class R>
+FactCheck result_fact_check(bool member) {
+  using T = Plain<R>;
+  return {std::string("result ") + (member ? "member " : "free ") + typeid(T).name(),
+          [member] { return result_fact_problem<T>(member); }};
 }
 
 /** After a matched call, out parameter `index`: checked when the call was real, written when played back. */
@@ -1606,6 +1705,8 @@ Entry hooked_method(const char* id, const char* cls) {
   e.replacement = code_address(&H::replacement);
   e.original = reinterpret_cast<void**>(&H::original);
   e.unsettled = Unsettled<typename Traits<decltype(P)>::Params>::names();
+  using R = typename Traits<decltype(P)>::Ret;
+  if constexpr (class_by_value_v<R>) e.fact_checks.push_back(result_fact_check<R>(!e.free));
   return e;
 }
 

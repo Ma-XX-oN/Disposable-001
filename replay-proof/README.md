@@ -251,7 +251,25 @@ decision of 2026-12-29 on `teardown`:
   buffer's `Frame` as the frame to unwind to, so a zero `Frame` asks for an
   exit unwind past `setjmp`'s frame, the crash of stage 3e; on x64 it skips
   the unwind only when `Frame` is zero and no CET shadow stack is active
-  (`probes/msvc-arm64/`, which disassembles both).
+  (`probes/msvc-arm64/`, which disassembles both);
+- a register a result probe found is checked by writing through it
+  (2026-12-30, the user: "Yes, do those checks"): a third call writes a
+  marker through it as the probe returns, which must reach the caller's
+  local; one that held the address by chance fails, since the caller then
+  copies the result over it, and that is ERROR `platform_check_failed` (case
+  125, with `REPLAY_CALIBRATION_FAKE_PROBE`);
+- the facts are checked on the recording's own types too, before the first
+  record of an implementation run: for each class a hooked function returns
+  by value, a probe returning that very class, `T local = f();`, which jumps
+  back as soon as it's entered, so nothing of the code under test runs; a
+  fact that doesn't hold for the type is ERROR `platform_check_failed`
+  naming it (case 126; the self-check's own run does this first, so case
+  124's faked fact is now refused there);
+- a name a result comes back to with no pointer to it is bound at its first
+  use: the receiver of a call on it, as before, and now also an argument
+  that refers to it (a reference or a pointer) or the source of a copy or
+  move of it (case 127); a by-value argument is a copy, so it still can't
+  bind it, a FAIL `argument_mismatch` that says so (case 128).
 
 MinGW: every case builds and runs with MSYS2's MinGW-w64 GCC and Clang, in
 CI (a `windows-latest` job each) and locally. Put `C:\msys64\mingw64\bin`
@@ -411,6 +429,10 @@ under test (`<lang>/src/`) with `<lang>/stages/<state>/` laid over it.
 | 122 | written | shelf-check | implementation | C++ only: PASS built without `-fno-ipa-stack-alignment`; with GCC on x86-64 Linux, calibration makes the hooks realign |
 | 123 | written | stack | implementation | C++ only, the signal's way back limited to `longjmp`: with MSVC ERROR `platform_check_failed`, since it runs destructors; elsewhere PASS |
 | 124 | written | stack | implementation | C++ only, a wrong fact put in by hand (`REPLAY_CALIBRATION_FAKE`): ERROR `platform_check_failed`, the self-check failing |
+| 125 | written | stack | implementation | C++ only, a register the probes are made to claim (`REPLAY_CALIBRATION_FAKE_PROBE`, the one `this` comes in): ERROR `platform_check_failed`, the marker written through it not reaching the caller's object |
+| 126 | written | maker | implementation | C++ only, where `Wrapped` from a free function lands faked after calibration's check: ERROR `platform_check_failed` before the first record, naming `Wrapped` |
+| 127 | written | maker-first-use | implementation | C++ only: PASS, a name bound at its first use: a reference, a pointer, the source of a copy |
+| 128 | written | maker-first-copy | implementation | C++ only: FAIL `argument_mismatch`, interaction 2, call 2: a name's first use a by-value argument |
 
 ## Running the cases
 

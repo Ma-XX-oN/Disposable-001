@@ -5,7 +5,8 @@
 // that a probe that crashes fails only its own group, and reads the facts each
 // prints as JSON on stdout:
 //
-//   calibrate results   where a class a function returns by value arrives
+//   calibrate results   where a class a function returns by value arrives,
+//                       each register found checked by writing through it
 //   calibrate args      whether a by-value class argument comes by address,
 //                       and whether the function called destroys it
 //   calibrate align     whether a call within a file arrives with the ABI's
@@ -28,6 +29,7 @@
 // all floating point or all vectors, 8-byte alignment. calibrate.py takes a
 // key and size as settled only where all its variants agree.
 
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -501,21 +503,27 @@ Host host;
 // local's address afterwards: what Replay binds a name to is the caller's own
 // object, so a register counts only when it holds that address. Nothing else
 // is called first: a placement new before the call (`new (into) P(f())`) left
-// `into` in rdx with MSVC, as if it were the pointer.
+// `into` in rdx with MSVC, as if it were the pointer. Each also reports the
+// local's first byte, for the check that writes through the register found.
+int local_first = -1;
+
 template <class P>
 REPLAY_NOINLINE void call_free(const void** local_at) {
   P local = free_result<P>(REPLAY_PROBE_ARGS);
   *local_at = &local;
+  local_first = reinterpret_cast<const unsigned char*>(&local)[0];
 }
 template <class P>
 REPLAY_NOINLINE void call_member(const void** local_at) {
   P local = host.member_result<P>(REPLAY_PROBE_ARGS);
   *local_at = &local;
+  local_first = reinterpret_cast<const unsigned char*>(&local)[0];
 }
 template <class P>
 REPLAY_NOINLINE void call_static(const void** local_at) {
   P local = Host::static_result<P>(REPLAY_PROBE_ARGS);
   *local_at = &local;
+  local_first = reinterpret_cast<const unsigned char*>(&local)[0];
 }
 
 /** Makes a probe's call from a deeper frame, so that its local is somewhere else. */
@@ -526,6 +534,9 @@ REPLAY_NOINLINE void call_deeper(void (*call)(const void**), const void** local_
   (void)pad[0];
 }
 
+/** The registers each probe call arrived with: the two that measure, and the third that checks by writing through. */
+constexpr int kProbeCalls = 3;
+
 struct ResultProbe {
   const char* fn;  ///< "member", "free" or "static"
   int key;
@@ -533,8 +544,8 @@ struct ResultProbe {
   const char* variant;
   void* code;
   void (*call)(const void** local_at);
-  guint64 regs[2][abi::kRegisterCount];
-  bool seen[2];
+  guint64 regs[kProbeCalls][abi::kRegisterCount];
+  bool seen[kProbeCalls];
 };
 std::vector<ResultProbe> result_probes;
 
@@ -617,12 +628,57 @@ void add_all_results() {
 
 ResultProbe* current_result = nullptr;
 int current_call = 0;
+int verify_register = -1;  // the third call's: the register a marker is written through as the probe returns
+
+/** A byte no probe class starts with: every one starts zeroed. */
+constexpr unsigned char kMarker = 0xA5;
 
 void on_result_enter(GumInvocationContext* ic, gpointer) {
   ResultProbe* p = current_result;
   if (!p || p->seen[current_call]) return;
   for (int k = 0; k < abi::kRegisterCount; ++k) p->regs[current_call][k] = register_value(ic->cpu_context, k);
   p->seen[current_call] = true;
+}
+
+/**
+ * The check of a register found: as the probe returns, before its caller
+ * does anything with the result, a marker goes through the pointer the
+ * register came in with. If that was the pointer to the caller's object, the
+ * object now holds the marker; if the register only held the object's address
+ * by chance, the caller then copies the result over it, marker and all.
+ */
+void on_result_leave(GumInvocationContext*, gpointer) {
+  ResultProbe* p = current_result;
+  if (!p || current_call != 2 || verify_register < 0 || !p->seen[2]) return;
+  *reinterpret_cast<unsigned char*>(static_cast<std::uintptr_t>(p->regs[2][verify_register])) = kMarker;
+}
+
+/**
+ * Proof only: REPLAY_CALIBRATION_FAKE_PROBE="<member|free> <key> <size>=<register>"
+ * makes the probes of that function kind, key and size claim the register,
+ * whatever they found, so that the check by writing through it is seen to
+ * refuse a wrong one. Its register must hold a writable address, such as
+ * `this`.
+ */
+struct FakeProbe {
+  std::string fn;
+  int key = -1;
+  std::size_t size = 0;
+  int reg = -1;
+};
+
+FakeProbe fake_probe() {
+  FakeProbe f;
+  const char* text = std::getenv("REPLAY_CALIBRATION_FAKE_PROBE");
+  if (!text) return f;
+  char fn[16] = {}, reg[16] = {};
+  unsigned long long size = 0;
+  if (std::sscanf(text, "%15s %d %llu=%15s", fn, &f.key, &size, reg) != 4) return f;
+  f.fn = fn;
+  f.size = static_cast<std::size_t>(size);
+  for (int r = 0; r < abi::kRegisterCount; ++r)
+    if (std::strcmp(abi::kRegisterNames[r], reg) == 0) f.reg = r;
+  return f;
 }
 
 // ---- how a by-value argument comes, and who destroys it --------------------------
@@ -712,11 +768,11 @@ GumInterceptor* start() {
   return gum_interceptor_obtain();
 }
 
-/** Attaches `on_enter` to each code address; returns how many attachments failed. */
+/** Attaches `on_enter`, and `on_leave` if given, to each code address; returns how many attachments failed. */
 template <class Probe>
 int attach_all(GumInterceptor* interceptor, std::vector<Probe>& probes, GumInvocationCallback on_enter,
-               std::vector<bool>& attached) {
-  GumInvocationListener* listener = gum_make_call_listener(on_enter, nullptr, nullptr, nullptr);
+               std::vector<bool>& attached, GumInvocationCallback on_leave = nullptr) {
+  GumInvocationListener* listener = gum_make_call_listener(on_enter, on_leave, nullptr, nullptr);
   attached.assign(probes.size(), false);
   int failed = 0;
   gum_interceptor_begin_transaction(interceptor);
@@ -731,14 +787,16 @@ int attach_all(GumInterceptor* interceptor, std::vector<Probe>& probes, GumInvoc
 int results_group() {
   GumInterceptor* interceptor = start();
   add_all_results();
+  FakeProbe faked = fake_probe();
   std::vector<bool> attached;
-  attach_all(interceptor, result_probes, on_result_enter, attached);
+  attach_all(interceptor, result_probes, on_result_enter, attached, on_result_leave);
   std::printf("{\"registers\": [");
   for (int r = 0; r < abi::kRegisterCount; ++r) std::printf("%s\"%s\"", r ? ", " : "", abi::kRegisterNames[r]);
   std::printf("],\n \"probes\": [\n");
   for (std::size_t k = 0; k < result_probes.size(); ++k) {
     ResultProbe& p = result_probes[k];
     std::string where;
+    const char* verified = "null";  // no register to check
     if (!attached[k]) {
       where = "not attached";
     } else {
@@ -755,19 +813,36 @@ int results_group() {
         where = "not moved";  // the deeper call's local wasn't elsewhere
       } else {
         std::string found;
-        int matches = 0;
+        int matches = 0, claimed = -1;
         for (int r = 0; r < abi::kRegisterCount; ++r)
           if (p.regs[0][r] == reinterpret_cast<guint64>(local_at[0]) &&
               p.regs[1][r] == reinterpret_cast<guint64>(local_at[1])) {
             found += (matches++ ? "," : "") + std::string(abi::kRegisterNames[r]);
+            claimed = r;
           }
         // No pointer: in registers, or a temporary the caller then copies
         // (MSVC at /Od, for a trivially copyable class, and for an aggregate
         // holding a member whose copy constructor isn't trivial).
         where = matches == 0 ? "no pointer" : matches == 1 ? found : "ambiguous:" + found;
+        if (matches != 1) claimed = -1;
+        if (faked.reg >= 0 && faked.fn == p.fn && faked.key == p.key && faked.size == p.size) {
+          claimed = faked.reg;
+          where = abi::kRegisterNames[faked.reg];
+        }
+        if (claimed >= 0) {  // the check: a third call, a marker written through the register as it returns
+          const void* local_at_third = nullptr;
+          local_first = -1;
+          verify_register = claimed;
+          current_result = &p;
+          current_call = 2;
+          p.call(&local_at_third);
+          current_result = nullptr;
+          verify_register = -1;
+          verified = p.seen[2] && local_first == kMarker ? "true" : "false";
+        }
       }
     }
-    std::printf("  [\"%s\", %d, %zu, \"%s\", \"%s\"]%s\n", p.fn, p.key, p.size, p.variant, where.c_str(),
+    std::printf("  [\"%s\", %d, %zu, \"%s\", \"%s\", %s]%s\n", p.fn, p.key, p.size, p.variant, where.c_str(), verified,
                 k + 1 < result_probes.size() ? "," : "");
   }
   std::printf("]}\n");
