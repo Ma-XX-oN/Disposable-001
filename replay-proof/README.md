@@ -412,4 +412,8 @@ view:
 | 123 | written | stack | implementation | C++ only, the signal's way back limited to `longjmp`: with MSVC ERROR `platform_check_failed`, since it runs destructors; elsewhere PASS |
 | 124 | written | stack | implementation | C++ only, a wrong fact put in by hand (`REPLAY_CALIBRATION_FAKE`): ERROR `platform_check_failed`, the self-check failing |
 
-Run one language: `python run_cases.py <python|cpp>`.
+Run one language: `python run_cases.py <python|cpp>`. The cases run one per
+CPU (`--jobs <n>` to choose), each in its own working copy, after the first
+case of each view has run alone to make the files they share under
+`REPLAY_HOME`: frida-gum's devkit, MinGW's `fridashim.dll`, and the view's
+calibration, which is written whole and renamed into place.

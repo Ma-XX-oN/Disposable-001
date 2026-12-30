@@ -396,8 +396,12 @@ def main(argv):
       if changed:
         sys.stderr.write(f'calibration: {len(changed)} fact(s) changed since {describe(previous["toolchain"])}:\n  '
                          + '\n  '.join(changed[:40]) + '\n')
-    with open(data_path, 'w', encoding='utf-8') as f:
+    # Written whole, then renamed into place: another build reading the store
+    # at the same time never sees a file half written.
+    partial = f'{data_path}.{os.getpid()}.partial'
+    with open(partial, 'w', encoding='utf-8') as f:
       json.dump(data, f, indent=1)
+    os.replace(partial, data_path)
   if data['problems']:
     sys.stderr.write(f'platform_check_failed: on this toolchain ({describe(toolchain)}): '
                      + '; '.join(data['problems']) + f' (facts in {data_path})\n')

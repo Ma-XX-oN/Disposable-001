@@ -1,14 +1,17 @@
 """Runs the Replay proof's cases for one language and prints a summary.
 
-Usage: python run_cases.py <python|cpp>
+Usage: python run_cases.py <python|cpp> [--view surface|implementation] [--jobs <n>]
 
 Each case builds a fresh working copy of the code under test (the language's
 src/ with one stages/<state>/ laid over it), runs one recording in one view
 through controller.py, and compares chosen result fields with the expected
-outcome. Exits 1 if any case doesn't match. Writes every result to
+outcome. Cases run <n> at a time, by default one per CPU; each has its own
+working copy, and its result is kept apart until all are done. Exits 1 if any
+case doesn't match. Writes every result, in the cases' order, to
 results-<language>-<os>.json beside this script.
 """
 
+import concurrent.futures
 import json
 import os
 import platform
@@ -713,11 +716,47 @@ def production(lang):
     shutil.rmtree(root, ignore_errors=True)
 
 
+def run_all(lang, cases, jobs):
+  """Every case, `jobs` at a time; their results in the cases' order.
+
+  The first case of each view runs alone, before the rest: the files the
+  cases share under REPLAY_HOME (frida-gum's devkit, MinGW's fridashim.dll,
+  the calibration of the view's toolchain) are made by the first case that
+  needs them, and two cases making one at once would race. A case whose own
+  environment changes the calibration (stage 3f's) makes a calibration only
+  it uses.
+  """
+  results = [None] * len(cases)
+  done = []
+
+  def one(i):
+    try:
+      results[i] = run_case(lang, cases[i])
+    except Exception as e:  # pylint: disable=broad-except
+      # One case's own failure, reported as a mismatch, so that the others still run.
+      results[i] = {'case': cases[i][0], 'ok': False, 'problems': [f'run_cases.py raised {e!r}'], 'result': {}}
+    done.append(i)
+    r = results[i]
+    print(f'[{len(done)}/{len(cases)}] {"ok  " if r["ok"] else "BAD "} {r["case"]}', flush=True)
+
+  first = {}
+  for i, case in enumerate(cases):
+    first.setdefault(case[3], i)
+  for i in sorted(first.values()):
+    one(i)
+  rest = [i for i in range(len(cases)) if i not in first.values()]
+  with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
+    for _ in pool.map(one, rest):  # each case's work is in its own processes
+      pass
+  return results
+
+
 def main():
-  """python run_cases.py <python|cpp> [--view surface|implementation]: every case, or one view's."""
+  """python run_cases.py <python|cpp> [--view surface|implementation] [--jobs <n>]: every case, or one view's."""
   lang = sys.argv[1]
   view = sys.argv[sys.argv.index('--view') + 1] if '--view' in sys.argv else None
-  results = [run_case(lang, case) for case in CASES[lang] if view is None or case[3] == view]
+  jobs = int(sys.argv[sys.argv.index('--jobs') + 1]) if '--jobs' in sys.argv else (os.cpu_count() or 1)
+  results = run_all(lang, [case for case in CASES[lang] if view is None or case[3] == view], jobs)
   results.append(production(lang))
   if lang == 'cpp' and view in (None, 'implementation'):
     results.append(calibration_facts())
