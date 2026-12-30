@@ -13,18 +13,27 @@
 
 namespace replay {
 
-void jump_setjmp(SetjmpMark& m) { std::longjmp(m.buf, 1); }
+void jump_longjmp(SetjmpMark& m) { std::longjmp(m.buf, 1); }
 
 #if defined(_WIN32)
-static_assert(sizeof(CONTEXT) <= kContextSize && alignof(CONTEXT) <= 16, "ContextMark holds no CONTEXT");
-
-void (*const capture_context)(void*) = reinterpret_cast<void (*)(void*)>(&RtlCaptureContext);
-
-void jump_context(ContextMark& m) {
-  m.jumped = 1;
-  // With no exception record, the registers come back as RtlCaptureContext
-  // took them, without unwinding, so no destructor of a frame left runs.
-  RtlRestoreContext(reinterpret_cast<CONTEXT*>(m.context), nullptr);
+void jump_restore(SetjmpMark& m) {
+  // Given a STATUS_LONGJUMP record, RtlRestoreContext copies the state setjmp
+  // saved in the jump buffer into the context, and restores it without
+  // unwinding, so no destructor of a frame left runs (Microsoft's page for
+  // RtlRestoreContext; probes/msvc-arm64/record.cpp). Windows' longjmp would
+  // unwind. The jump buffer has no return register: setjmp returns 1.
+  CONTEXT ctx;
+  RtlCaptureContext(&ctx);
+#if defined(_M_ARM64) || defined(__aarch64__)
+  ctx.X0 = 1;
+#else
+  ctx.Rax = 1;
+#endif
+  EXCEPTION_RECORD rec = {};
+  rec.ExceptionCode = STATUS_LONGJUMP;
+  rec.NumberParameters = 1;
+  rec.ExceptionInformation[0] = reinterpret_cast<ULONG_PTR>(m.buf);
+  RtlRestoreContext(&ctx, &rec);
   std::abort();  // not reached
 }
 #endif

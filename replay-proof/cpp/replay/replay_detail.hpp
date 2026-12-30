@@ -835,22 +835,13 @@ View out_view(Held<P>& h) {
 
 /**
  * A place the not-implemented signal can jump back to (REPLAY.md "C++
- * objects and constructors", the signal), marked the way calibration chose
- * for this view (REPLAY_JUMP_CONTEXT): the first way back it found to return
- * to its mark without running a destructor of a frame it leaves. On Windows
- * that's a context RtlCaptureContext took, which RtlRestoreContext restores
- * without unwinding, since Windows' longjmp unwinds; elsewhere, setjmp and
- * longjmp.
+ * objects and constructors", the signal), marked with setjmp. The jump back
+ * is the way calibration chose for this view (REPLAY_JUMP_RESTORE, engine.cpp
+ * on_signal).
  */
-#if REPLAY_JUMP_CONTEXT
-struct Env : ContextMark {
-  unsigned gum_state = 0;
-};
-#else
 struct Env : SetjmpMark {
   unsigned gum_state = 0;
 };
-#endif
 
 /**
  * Marks a place for the signal to come back to, as setjmp does: 0 now, and
@@ -858,11 +849,7 @@ struct Env : SetjmpMark {
  * stays alive while the code it protects runs, never in a helper that returns
  * first.
  */
-#if REPLAY_JUMP_CONTEXT
-#define REPLAY_SETJMP(env) REPLAY_MARK_CONTEXT(env)
-#else
 #define REPLAY_SETJMP(env) REPLAY_MARK_SETJMP(env)
-#endif
 void push_env(Env* env);
 void pop_env();
 void save_gum(Env* env);     // frida-gum's invocation state; no-ops without interception

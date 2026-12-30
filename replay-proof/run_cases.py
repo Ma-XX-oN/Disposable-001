@@ -563,7 +563,7 @@ CPP_STAGE3F = [
   ('123 the signal\'s way back only longjmp', 'written', 'stack', 'implementation',
    {'status': 'ERROR', 'reason': 'platform_check_failed',
     'message': Prefix('platform_check_failed: on this toolchain')} if MSVC else
-   {'status': 'PASS', 'calibration.jump': 'setjmp'}, False, {'REPLAY_CALIBRATION_JUMPS': 'setjmp'}),
+   {'status': 'PASS', 'calibration.jump': 'longjmp'}, False, {'REPLAY_CALIBRATION_JUMPS': 'longjmp'}),
   # A wrong fact, put in by hand: a member function's result pointer taken to
   # come where `this` does, for a 24-byte class with a copy constructor of its
   # own. Replay's self-check binds its Ticket to the wrong object and fails.
@@ -593,7 +593,7 @@ def expected_facts():
   else:
     member = free = 'x8' if ARM64 else 'rdi'
   return {
-      'jump': 'context' if os.name == 'nt' else 'setjmp',
+      'jump': 'restore' if os.name == 'nt' else 'longjmp',
       'calls_aligned': True,
       'callee_destroys': MSVC,
       'result member 24 23': member,  # a 24-byte class with a user copy constructor, from a member function

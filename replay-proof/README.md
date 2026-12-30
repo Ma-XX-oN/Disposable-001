@@ -10,8 +10,8 @@ Stage 1 covers a Stack on an Array, REPLAY.md's own example:
 - the surface and implementation views of one contract;
 - the call-and-play-back rule: Replay calls the real function, and plays the
   call back when it raises the not-implemented signal (in C++, a call that
-  jumps back to the hook: with `longjmp`, or since stage 3e on Windows with
-  `RtlRestoreContext`);
+  jumps back to the hook's `setjmp`: with `longjmp`, or on Windows with
+  `RtlRestoreContext`, since stage 3e);
 - `set`/`get` names and a dotted member name, a result written as a call,
   the end check, `init`, and `symbol-table` (C++);
 - a C++ header generated from the recording (`cpp/replay/replay_gen.py`);
@@ -237,7 +237,20 @@ decision of 2026-12-29 on `teardown`:
   that doesn't pass, makes the build an ERROR `platform_check_failed`; each
   C++ result names the calibration its view was built with;
 - `teardown` runs only after a PASS: a FAIL leaves the code under test in as
-  unknown a state as an ERROR (case 13).
+  unknown a state as an ERROR (case 13);
+- the signal's mark is a `setjmp` on every platform (2026-12-29, the user:
+  "It being simpler should make it less likely to fail when running the
+  Calibration"): on Windows the jump back is
+  `RtlRestoreContext` given a `STATUS_LONGJUMP` record pointing at the jump
+  buffer, which, as Microsoft's page for it says, copies the state `setjmp`
+  saved into the context before restoring it, without unwinding (calibration
+  calls it `restore`, and `longjmp` the other). It replaces stage 3e's context
+  captured with `RtlCaptureContext`. MSVC's own `longjmp` unwinds, as
+  Microsoft documents; on arm64 it always calls `RtlUnwind`, with the jump
+  buffer's `Frame` as the frame to unwind to, so a zero `Frame` asks for an
+  exit unwind past `setjmp`'s frame, the crash of stage 3e; on x64 it skips
+  the unwind only when `Frame` is zero and no CET shadow stack is active
+  (`probes/msvc-arm64/`, which disassembles both).
 
 MinGW: every case builds and runs with MSYS2's MinGW-w64 GCC and Clang, in
 CI (a `windows-latest` job each) and locally. Put `C:\msys64\mingw64\bin`

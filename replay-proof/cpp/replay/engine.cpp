@@ -577,14 +577,13 @@ void on_signal(void* where) {
   // Back to the innermost mark, the way calibration chose for this view: the
   // first it found to return there without running a destructor of a frame
   // it leaves, such as a skeleton's by-value argument (REPLAY.md "C++ objects
-  // and constructors", the not-implemented signal). Windows' longjmp unwinds,
-  // so there it's RtlRestoreContext; on arm64 that longjmp crashed
-  // (STATUS_BAD_FUNCTION_TABLE) with its jump buffer's Frame zeroed, the way
-  // that stopped it unwinding on x64 (probes/msvc-arm64).
-#if REPLAY_JUMP_CONTEXT
-  jump_context(*s.envs.back());
+  // and constructors", the not-implemented signal). MSVC's longjmp unwinds,
+  // as Microsoft documents, and on arm64 it always calls RtlUnwind
+  // (probes/msvc-arm64), so on Windows it's RtlRestoreContext.
+#if REPLAY_JUMP_RESTORE
+  jump_restore(*s.envs.back());
 #else
-  jump_setjmp(*s.envs.back());
+  jump_longjmp(*s.envs.back());
 #endif
 }
 

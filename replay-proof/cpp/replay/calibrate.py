@@ -18,9 +18,10 @@ calibration of the same compiler and target, as after a compiler update.
 
 Exits 1, explaining on stderr, when a fact Replay needs doesn't hold and has
 no fallback, or the self-check doesn't pass; the view's build then reports
-ERROR platform_check_failed. The ways back for the not-implemented signal it
-tries are, in order, REPLAY_CALIBRATION_JUMPS (comma-separated), or by
-default `context`, then `setjmp`, on Windows, and `setjmp` elsewhere.
+ERROR platform_check_failed. The jumps back to a setjmp for the
+not-implemented signal it tries are, in order, REPLAY_CALIBRATION_JUMPS
+(comma-separated), or by default `restore` (RtlRestoreContext with a
+STATUS_LONGJUMP record), then `longjmp`, on Windows, and `longjmp` elsewhere.
 """
 
 import datetime
@@ -70,7 +71,7 @@ def jump_candidates():
   wanted = os.environ.get('REPLAY_CALIBRATION_JUMPS')
   if wanted:
     return [w.strip() for w in wanted.split(',') if w.strip()]
-  return ['context', 'setjmp'] if os.name == 'nt' else ['setjmp']
+  return ['restore', 'longjmp'] if os.name == 'nt' else ['longjmp']
 
 
 def fake(facts):
@@ -270,7 +271,7 @@ def header(view, toolchain, fp, facts):
       f'// Measured facts: REPLAY_HOME/.calibration/{fp}.json',
       '#pragma once',
       f'#define REPLAY_CALIBRATION_SUMMARY {c_string(json.dumps(summary))}',
-      f'#define REPLAY_JUMP_CONTEXT {1 if facts.get("jump") == "context" else 0}',
+      f'#define REPLAY_JUMP_RESTORE {1 if facts.get("jump") == "restore" else 0}',
   ]
   if view == 'implementation':
     lines += [

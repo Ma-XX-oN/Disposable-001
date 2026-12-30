@@ -5,9 +5,13 @@ Usage: python probe.py [arm64|x64]
 Compiles ret.cpp (where a class result goes) and args.cpp (how a class is
 passed by value) to assembly listings and prints each function's
 instructions on one line, then builds and runs unwind.cpp (whether longjmp
-runs destructors) and restore.cpp (whether RtlRestoreContext jumps back
-without unwinding). Needs Visual Studio's tools for the architecture, found
-by vswhere; x64 is for trying the probe on an x64 machine.
+runs destructors), restore.cpp (whether RtlRestoreContext jumps back
+without unwinding) and record.cpp (whether it jumps back to a setjmp, given a
+STATUS_LONGJUMP record, unoptimised and optimised, and which registers the
+record supplies). Last it disassembles longjmp from the static vcruntime
+of each architecture Visual Studio has libraries for, to show when it calls
+RtlUnwind. Needs Visual Studio's tools for the architecture, found by
+vswhere; x64 is for trying the probe on an x64 machine.
 """
 
 import os
@@ -51,17 +55,59 @@ def functions(asm):
   return out
 
 
+def disassembled(text, pattern=re.compile(r'longjmp|jump_buffer', re.I)):
+  """The blocks of a dumpbin /disasm listing whose label matches: a label line to the next blank line.
+
+  Only a label after a blank line starts a block; labels inside a function (LJ10:) don't.
+  """
+  out, keep, after_blank = [], False, True
+  for line in text.splitlines():
+    m = re.match(r'^(\S+):$', line)
+    if m and after_blank:
+      keep = bool(pattern.search(m.group(1)))
+    elif not line.strip():
+      if keep:
+        out.append('')
+      keep = False
+    if keep:
+      out.append(line)
+    after_blank = not line.strip()
+  return out
+
+
+def longjmp_listings(arch, work):
+  """Disassembles longjmp from the static vcruntime of every architecture installed, printing it."""
+  bat = os.path.join(work, 'disasm.bat')
+  with open(bat, 'w', encoding='utf-8') as f:
+    f.write(f'@call "{vcvars(arch)}" >nul\n'
+            '@echo VCToolsVersion=%VCToolsVersion%\n'
+            '@for %%a in (arm64 x64) do @if exist "%VCToolsInstallDir%lib\\%%a\\libvcruntime.lib" '
+            'dumpbin /nologo /disasm "%VCToolsInstallDir%lib\\%%a\\libvcruntime.lib" > vcruntime-%%a.txt\n')
+  proc = subprocess.run(['cmd', '/c', bat], cwd=work, capture_output=True, text=True, check=False)
+  print((proc.stdout + proc.stderr).strip())
+  for lib in ('arm64', 'x64'):
+    path = os.path.join(work, f'vcruntime-{lib}.txt')
+    if not os.path.exists(path):
+      print(f'=== longjmp in {lib} libvcruntime.lib: no library')
+      continue
+    print(f'=== longjmp in {lib} libvcruntime.lib')
+    with open(path, encoding='utf-8', errors='replace') as f:
+      print('\n'.join(disassembled(f.read())))
+
+
 def main():
   arch = sys.argv[1] if len(sys.argv) > 1 else 'arm64'
   work = tempfile.mkdtemp(prefix=f'msvc-{arch}-probe-')
-  for f in ('ret.cpp', 'args.cpp', 'unwind.cpp', 'restore.cpp'):
+  for f in ('ret.cpp', 'args.cpp', 'unwind.cpp', 'restore.cpp', 'record.cpp'):
     shutil.copy(os.path.join(HERE, f), work)
   bat = os.path.join(work, 'build.bat')
   with open(bat, 'w', encoding='utf-8') as f:
     f.write(f'@call "{vcvars(arch)}" >nul\n'
             '@cl /nologo /O1 /EHsc /std:c++17 /FA /c ret.cpp args.cpp || exit /b 1\n'
             '@cl /nologo /Od /EHsc /std:c++17 unwind.cpp || exit /b 1\n'
-            '@cl /nologo /Od /Ob0 /EHsc /std:c++17 restore.cpp || exit /b 1\n')
+            '@cl /nologo /Od /Ob0 /EHsc /std:c++17 restore.cpp || exit /b 1\n'
+            '@cl /nologo /Od /Ob0 /EHsc /std:c++17 record.cpp || exit /b 1\n'
+            '@cl /nologo /O2 /EHsc /std:c++17 /Fe:record-o2.exe record.cpp || exit /b 1\n')
   proc = subprocess.run(['cmd', '/c', bat], cwd=work, capture_output=True, text=True, check=False)
   print((proc.stdout + proc.stderr).strip())
   if proc.returncode != 0:
@@ -71,10 +117,13 @@ def main():
     with open(os.path.join(work, listing), encoding='utf-8', errors='replace') as f:
       for fn in functions(f.read()):
         print(fn)
-  for exe, variant in (('unwind.exe', []), ('unwind.exe', ['zeroed']), ('restore.exe', [])):
+  runs = [('unwind.exe', []), ('unwind.exe', ['zeroed']), ('restore.exe', [])]
+  runs += [(exe, [how]) for exe in ('record.exe', 'record-o2.exe') for how in ('os', 'set')]
+  for exe, variant in runs:
     print(f'=== {exe}', *variant)
     run = subprocess.run([os.path.join(work, exe), *variant], capture_output=True, text=True, check=False)
     print(run.stdout.rstrip() + f'\nexit {run.returncode:#x}')
+  longjmp_listings(arch, work)
   return 0
 
 

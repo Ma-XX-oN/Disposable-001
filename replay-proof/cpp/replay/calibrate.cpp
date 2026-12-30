@@ -10,12 +10,14 @@
 //                       and whether the function called destroys it
 //   calibrate align     whether a call within a file arrives with the ABI's
 //                       stack alignment
-//   calibrate jump <setjmp|context> <plain|noexcept|hooked>
-//                       whether the not-implemented signal's way back returns
-//                       to its mark without running a destructor of a frame
-//                       it leaves: from a plain function, from a noexcept one,
-//                       and from below a frida-gum hook that marks its place
-//                       as Replay's hooks do
+//   calibrate jump <longjmp|restore> <plain|noexcept|hooked>
+//                       whether the not-implemented signal's jump back to a
+//                       setjmp returns to its mark without running a
+//                       destructor of a frame it leaves: from a plain
+//                       function, from a noexcept one, and from below a
+//                       frida-gum hook that marks its place as Replay's hooks
+//                       do; `restore` is Windows' RtlRestoreContext with a
+//                       STATUS_LONGJUMP record
 //
 // Built for the surface view (without REPLAY_INTERCEPT), it has only the jump
 // group, without `hooked`: that view hooks nothing.
@@ -65,18 +67,15 @@ int destroyed = 0;  // destructions of probe objects
 
 // ---- the not-implemented signal's way back --------------------------------------
 
-enum class Mechanism { Setjmp, Context };
-Mechanism mechanism = Mechanism::Setjmp;
-SetjmpMark* setjmp_mark = nullptr;
-#if defined(_WIN32)
-ContextMark* context_mark = nullptr;
-#endif
+enum class Mechanism { Longjmp, Restore };
+Mechanism mechanism = Mechanism::Longjmp;
+SetjmpMark* mark = nullptr;
 
 [[noreturn]] void jump_back() {
 #if defined(_WIN32)
-  if (mechanism == Mechanism::Context) jump_context(*context_mark);
+  if (mechanism == Mechanism::Restore) jump_restore(*mark);
 #endif
-  jump_setjmp(*setjmp_mark);
+  jump_longjmp(*mark);
 }
 
 struct Counted {
@@ -97,22 +96,11 @@ REPLAY_NOINLINE int from_noexcept(int x) noexcept {
   return x;
 }
 
-/** Calls f() below a place marked by the chosen mechanism: 1 when the jump came back to it, 0 when f returned. */
+/** Calls f() below a place marked with setjmp: 1 when the jump came back to it, 0 when f returned. */
 template <class F>
 REPLAY_NOINLINE int below_mark(F f) {
-#if defined(_WIN32)
-  if (mechanism == Mechanism::Context) {
-    ContextMark m;
-    context_mark = &m;
-    if (REPLAY_MARK_CONTEXT(m) == 0) {
-      f();
-      return 0;
-    }
-    return 1;
-  }
-#endif
   SetjmpMark m;
-  setjmp_mark = &m;
+  mark = &m;
   if (REPLAY_MARK_SETJMP(m) == 0) {
     f();
     return 0;
@@ -141,14 +129,14 @@ int hooked_replacement(int x) {
 #endif
 
 int jump_group(const std::string& how, const std::string& probe) {
-  if (how == "context") {
+  if (how == "restore") {
 #if defined(_WIN32)
-    mechanism = Mechanism::Context;
+    mechanism = Mechanism::Restore;
 #else
     std::printf("{\"unavailable\": true}\n");
     return 0;
 #endif
-  } else if (how != "setjmp") {
+  } else if (how != "longjmp") {
     return 2;
   }
   destroyed = 0;
@@ -868,6 +856,6 @@ int main(int argc, char** argv) {
   if (group == "args") return args_group();
   if (group == "align") return align_group();
 #endif
-  std::fprintf(stderr, "usage: calibrate results|args|align|jump <setjmp|context> <plain|noexcept|hooked>\n");
+  std::fprintf(stderr, "usage: calibrate results|args|align|jump <longjmp|restore> <plain|noexcept|hooked>\n");
   return 2;
 }
