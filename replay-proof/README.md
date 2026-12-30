@@ -15,7 +15,8 @@ Stage 1 covers a Stack on an Array, REPLAY.md's own example:
 - `set`/`get` names and a dotted member name, a result written as a call,
   the end check, `init`, and `symbol-table` (C++);
 - a C++ header generated from the recording (`cpp/replay/replay_gen.py`);
-- the controller protocol (`controller.py`) and failure reports.
+- the controller protocol (`controller.py`, `harness/controller.cmake` since
+  2026-12-30) and failure reports.
 
 Stage 2 covers a Client on a Pool of Connections, from REPLAY.md's examples:
 
@@ -255,9 +256,9 @@ decision of 2026-12-29 on `teardown`:
 MinGW: every case builds and runs with MSYS2's MinGW-w64 GCC and Clang, in
 CI (a `windows-latest` job each) and locally. Put `C:\msys64\mingw64\bin`
 (GCC) or `C:\msys64\clang64\bin` (Clang) first on `PATH`, set
-`CMAKE_GENERATOR=Ninja` and `CXX=g++` or `CXX=clang++`, and run
-`python run_cases.py cpp` (or `--view surface` for the view without
-frida-gum).
+`CMAKE_GENERATOR=Ninja` (for the cases built through `build.py`) and
+`CXX=g++` or `CXX=clang++`, and build the case graph with
+`-DREPLAY_LANGS=cpp` (see the end of this file).
 
 - Function names come from the executable's own COFF symbol table, which
   GNU ld keeps, and lld when it writes no PDB, with their Itanium names,
@@ -281,9 +282,8 @@ frida-gum).
   stage 3e the signal jumps with `RtlRestoreContext` there too, as with
   MSVC).
 
-Each case lays one code state (`<lang>/stages/<state>/`) over the code under
-test (`<lang>/src/`) in a fresh working copy and runs one recording in one
-view:
+Each case runs one recording in one view against one code state: the code
+under test (`<lang>/src/`) with `<lang>/stages/<state>/` laid over it.
 
 | # | State | Recording | View | Expected |
 | --- | --- | --- | --- | --- |
@@ -412,8 +412,42 @@ view:
 | 123 | written | stack | implementation | C++ only, the signal's way back limited to `longjmp`: with MSVC ERROR `platform_check_failed`, since it runs destructors; elsewhere PASS |
 | 124 | written | stack | implementation | C++ only, a wrong fact put in by hand (`REPLAY_CALIBRATION_FAKE`): ERROR `platform_check_failed`, the self-check failing |
 
-Run one language: `python run_cases.py <python|cpp>`. The cases run one per
-CPU (`--jobs <n>` to choose), each in its own working copy, after the first
-case of each view has run alone to make the files they share under
-`REPLAY_HOME`: frida-gum's devkit, MinGW's `fridashim.dll`, and the view's
-calibration, which is written whole and renamed into place.
+## Running the cases
+
+The cases are one build (`CMakeLists.txt`, 2026-12-30; before, `run_cases.py`
+ran them one at a time, then in a pool of processes): every case's result is a
+file the build makes, so the build tool runs the cases in parallel and does
+what they share once.
+
+```text
+cmake -S replay-proof -B build -G Ninja [-DREPLAY_LANGS=cpp|python]
+cmake --build build --target check
+```
+
+`REPLAY_LANGS` defaults to both languages; C++ needs a compiler CMake finds
+(`CXX`, or `-DCMAKE_CXX_COMPILER=cl` in Visual Studio's developer
+environment), Python only Python. `check` prints every case and `N of N cases
+as expected`, writes `results-<lang>-<os>.json`, and fails if any case isn't
+as expected.
+
+- The cases are data: `harness/cases-<lang>.jsonl`, one case a line, its
+  expected result fields (`status` PASS unless given), and overrides for the
+  few that differ by toolchain (`harness/cases.py` describes the format).
+- C++, built by the graph (`harness/cpp.cmake`): each code state's code is
+  compiled once, and Replay's engine and the toolchain's calibration once per
+  view; each case compiles only its runner, with the header generated from
+  its recording, links, and runs.
+- Run through its recording's own `build` and `run` commands, in a working
+  copy of its own, as REPLAY.md's controller protocol says: every Python case,
+  and the 22 C++ cases whose build is what they test (a build that fails, a
+  recording the generator rejects, calibration's own switches).
+- `harness/controller.cmake` runs a node (a case's executable, a recording's
+  commands, the production check, a calibration) and writes what it did
+  beside the node's output; it always ends well, and `harness/judge.py`
+  judges the outputs: the result against the command's exit status, as the
+  controller protocol says, the run without check calls, the expected fields
+  and init's markers.
+
+Measured in CI (the slowest job each): one at a time, about an hour; four at a
+time (run 52680775478), about 25 minutes; as one build (runs 52697149633 and
+52699328938, the prototype of this), about 14 minutes.

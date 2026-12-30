@@ -31,8 +31,7 @@ jobs:
           - {os: windows-11-arm, lang: python, cxx: '', arch: arm64}
           - {os: windows-11-arm, lang: cpp, cxx: '', arch: arm64}
     runs-on: ${{ matrix.os }}
-    # arm64's C++ cases took over an hour in run 52422813540 (cancelled at 60).
-    timeout-minutes: ${{ matrix.arch == 'arm64' && 120 || 60 }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
@@ -41,6 +40,14 @@ jobs:
         with:
           python-version: '3.13'
           architecture: ${{ matrix.arch }}  # empty: the runner's own
+      - name: Ninja
+        if: matrix.lang != 'mingw'  # MSYS2 has its own
+        run: python -m pip install ninja
+      # MSVC with Ninja needs Visual Studio's developer environment.
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: matrix.lang == 'cpp' && runner.os == 'Windows'
+        with:
+          arch: ${{ matrix.arch || 'x64' }}
       - uses: msys2/setup-msys2@v2
         if: matrix.lang == 'mingw'
         with:
@@ -59,25 +66,38 @@ jobs:
       - name: Run the proof's cases
         shell: bash
         run: |
-          if [ "${{ matrix.lang }}" = mingw ]; then
-            py=$(command -v python)  # setup-python's, before MSYS2's directory comes first
-            export PATH="${{ matrix.bin }}:$PATH" CMAKE_GENERATOR=Ninja CXX=${{ matrix.cxx }}
-            "$py" replay-proof/run_cases.py cpp
-            exit
-          fi
-          if [ "${{ matrix.lang }}" != all ]; then
-            if [ -n "${{ matrix.cxx }}" ]; then export CXX=${{ matrix.cxx }}; fi
-            python replay-proof/run_cases.py ${{ matrix.lang }}
-            exit
-          fi
-          status=0  # every configuration runs, even after one fails
-          python replay-proof/run_cases.py python || status=1
-          for cxx in ${{ matrix.cxx }}; do
-            CXX=$cxx python replay-proof/run_cases.py cpp || status=1
-            results=replay-proof/results-cpp-darwin.json
-            if [ -f $results ]; then mv $results replay-proof/results-cpp-darwin-$cxx.json; fi
-          done
-          exit $status
+          py=$(python -c "import sys; print(sys.executable)")  # setup-python's, before MSYS2's comes first
+          # The case graph for some languages, in its own build directory: every case, then the judge.
+          cases() {
+            local dir=$1 langs=$2
+            shift 2
+            cmake -S replay-proof -B "$dir" -G Ninja "-DREPLAY_LANGS=$langs" "-DPython3_EXECUTABLE=$py" "$@" &&
+              cmake --build "$dir" --target check
+          }
+          case "${{ matrix.lang }}" in
+            python)
+              cases build python ;;
+            mingw)
+              export PATH="${{ matrix.bin }}:$PATH" CMAKE_GENERATOR=Ninja CXX=${{ matrix.cxx }}
+              cases build cpp ;;
+            cpp)
+              if [ "$RUNNER_OS" = Windows ]; then
+                cases build cpp -DCMAKE_CXX_COMPILER=cl  # MSVC, from the developer environment
+              else
+                export CXX=${{ matrix.cxx }}
+                cases build cpp
+              fi ;;
+            all)
+              status=0  # every configuration runs, even after one fails
+              cases build-python python || status=1
+              for cxx in ${{ matrix.cxx }}; do
+                export CXX=$cxx
+                cases build-$cxx cpp || status=1
+                results=replay-proof/results-cpp-darwin.json
+                if [ -f $results ]; then mv $results replay-proof/results-cpp-darwin-$cxx.json; fi
+              done
+              exit $status ;;
+          esac
       - uses: actions/upload-artifact@v4
         if: always()
         with:
