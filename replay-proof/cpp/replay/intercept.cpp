@@ -436,13 +436,12 @@ namespace {
 SetjmpMark* fact_mark = nullptr;  // fact_registers' place to come back to
 bool fact_seen = false;
 guint64 fact_regs[abi::kRegisterCount];
-guint64 fact_first = 0, fact_sp = 0;
+guint64 fact_first = 0;
 
 void on_fact_enter(GumInvocationContext* ic, gpointer) {
   if (fact_seen) return;
   for (int k = 0; k < abi::kRegisterCount; ++k) fact_regs[k] = register_value(ic->cpu_context, k);
   fact_first = first_arg(ic->cpu_context);
-  fact_sp = sp_of(ic->cpu_context);
   fact_seen = true;
 }
 
@@ -456,8 +455,7 @@ void fact_back() {
 #endif
 }
 
-bool fact_registers(void* code, void (*call)(), unsigned long long* regs, unsigned long long* first,
-                    unsigned long long* sp) {
+bool fact_registers(void* code, void (*call)(), unsigned long long* regs, unsigned long long* first) {
   GumInterceptor* interceptor = gum_interceptor_obtain();
   // Attached for good: the probe isn't called again, and a listener that
   // never fires costs nothing.
@@ -476,7 +474,6 @@ bool fact_registers(void* code, void (*call)(), unsigned long long* regs, unsign
   fact_mark = nullptr;
   for (int k = 0; k < abi::kRegisterCount; ++k) regs[k] = fact_regs[k];
   if (first) *first = fact_first;
-  if (sp) *sp = fact_sp;
   return fact_seen;
 }
 

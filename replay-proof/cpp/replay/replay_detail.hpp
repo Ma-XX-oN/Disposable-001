@@ -1338,10 +1338,9 @@ constexpr bool class_by_value_v = !std::is_void_v<R> && !std::is_reference_v<R> 
  * intercept.cpp: makes `call()`, which calls the probe at `code`, the probe
  * jumping back (fact_back) once entered, and gives the registers that call
  * arrived with, as abi::kRegisterNames orders them, and if asked its first
- * integer argument and its stack pointer. False when the call wasn't seen.
+ * integer argument. False when the call wasn't seen.
  */
-bool fact_registers(void* code, void (*call)(), unsigned long long* regs, unsigned long long* first = nullptr,
-                    unsigned long long* sp = nullptr);
+bool fact_registers(void* code, void (*call)(), unsigned long long* regs, unsigned long long* first = nullptr);
 /** intercept.cpp: back to fact_registers from a probe, the way calibration chose for the signal. */
 [[noreturn]] void fact_back();
 
@@ -1640,12 +1639,15 @@ void destroy_played_back(V&... v) {
 // kind and size: by address, or as its bytes. Before the first record Replay
 // passes each such class the hooks take to a probe and sees how it arrives.
 // The argument is made of bytes, not built: its copy is trivial, so passing it
-// copies the bytes, and the probe jumps back as soon as it's entered, so the
-// class's destructor never runs. None of its code runs.
+// copies the bytes, and the probe only notes where its parameter is and jumps
+// back, so the class's destructor never runs. None of its code runs.
 
-/** A probe taking a T by value: it jumps back once entered, so its parameter is never destroyed. */
+inline const void* fact_param = nullptr;  ///< where a probe's by-value parameter is, as the probe sees it
+
+/** A probe taking a T by value: it notes where its parameter is and jumps back, so it's never destroyed. */
 template <class T>
-REPLAY_NOINLINE void fact_take(T) {
+REPLAY_NOINLINE void fact_take(T p) {
+  fact_param = std::addressof(p);
   fact_back();
 }
 
@@ -1663,18 +1665,17 @@ REPLAY_NOINLINE void fact_call_take() {
 template <class A>
 std::string arg_fact_problem() {
   using T = Plain<A>;
-  unsigned long long regs[abi::kRegisterCount] = {}, first = 0, sp = 0;
+  unsigned long long regs[abi::kRegisterCount] = {}, first = 0;
   std::string what = type_name(typeid(T)) + ", taken by value,";
-  if (!fact_registers(code_address(&fact_take<T>), &fact_call_take<T>, regs, &first, &sp))
+  fact_param = nullptr;
+  if (!fact_registers(code_address(&fact_take<T>), &fact_call_take<T>, regs, &first) || !fact_param)
     return what + " wasn't seen arriving at its probe";
   bool in_place = true;  // the first argument register holds its bytes
   for (std::size_t k = 0; k < sizeof(T) && k < 8; ++k) in_place = in_place && ((first >> (8 * k)) & 0xFF) == kFactPattern;
-  bool by_address = false;  // it holds the address of a copy of them, on the caller's stack
-  if (!in_place && first >= sp && first - sp < 0x10000) {
-    const auto* copy = reinterpret_cast<const unsigned char*>(static_cast<std::uintptr_t>(first));
-    by_address = true;
-    for (std::size_t k = 0; k < sizeof(T); ++k) by_address = by_address && copy[k] == kFactPattern;
-  }
+  // Or it holds the address of the copy the probe's parameter is. The copy
+  // can't be read once the probe has jumped back, its frame being gone, so
+  // the addresses are compared, as calibration's own probes do.
+  bool by_address = !in_place && first == static_cast<unsigned long long>(reinterpret_cast<std::uintptr_t>(fact_param));
   constexpr int mode = arg_mode<A>();
   if ((mode == 2 && in_place) || (mode == 1 && by_address)) return "";
   std::string came = in_place ? "in registers, as its bytes" : by_address ? "by address"
