@@ -112,6 +112,17 @@ jobs:
               done
               exit $status ;;
           esac
+      # The hardened jobs: what the linker marked a case's executable with,
+      # case 2's in the implementation view (c001): a CET shadow stack's
+      # compatibility on x64, and Control Flow Guard's and EH continuation's
+      # tables.
+      - name: The protections a case's executable is marked with
+        if: matrix.harden
+        shell: bash
+        run: |
+          exe=build/bin/c001/c001.exe
+          dumpbin -nologo -headers "$exe" | grep -i 'CET compatible' || echo "not marked CET compatible"
+          dumpbin -nologo -loadconfig "$exe" | grep -i -E 'Guard Flags|CF instrumented|table present|EH continuation'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
