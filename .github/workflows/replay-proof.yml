@@ -30,8 +30,18 @@ jobs:
           # Windows on arm64: MSVC's arm64 tools and frida-gum's arm64 devkit.
           - {os: windows-11-arm, lang: python, cxx: '', arch: arm64}
           - {os: windows-11-arm, lang: cpp, cxx: '', arch: arm64}
+          # Every C++ case built with Windows' protections against hijacked
+          # control flow: Control Flow Guard and EH continuation metadata, and
+          # on x64 compatibility with a CET shadow stack, which Windows
+          # enforces where the processor has one. An experiment: its result
+          # doesn't fail the run.
+          - {os: windows-latest, lang: cpp, cxx: '', harden: '/guard:cf /guard:ehcont',
+             harden_link: '/guard:cf /guard:ehcont /CETCOMPAT'}
+          - {os: windows-11-arm, lang: cpp, cxx: '', arch: arm64, harden: '/guard:cf /guard:ehcont',
+             harden_link: '/guard:cf /guard:ehcont'}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
+    continue-on-error: ${{ matrix.harden != '' && matrix.harden != null }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -58,11 +68,11 @@ jobs:
             ${{ matrix.packages }}-toolchain
             ${{ matrix.packages }}-cmake
             ${{ matrix.packages }}-ninja
-      - name: Probe MSVC's arm64 ABI
-        if: matrix.arch == 'arm64' && matrix.lang == 'cpp'
+      - name: Probe MSVC's ABI, longjmp and the jump under Windows' protections
+        if: matrix.lang == 'cpp' && runner.os == 'Windows' && !matrix.harden
         continue-on-error: true
         shell: bash
-        run: python replay-proof/probes/msvc-arm64/probe.py arm64
+        run: python replay-proof/probes/msvc-arm64/probe.py ${{ matrix.arch || 'x64' }}
       - name: Run the proof's cases
         shell: bash
         run: |
@@ -81,6 +91,10 @@ jobs:
               export PATH="${{ matrix.bin }}:$PATH" CMAKE_GENERATOR=Ninja CXX=${{ matrix.cxx }}
               cases build cpp ;;
             cpp)
+              if [ -n "${{ matrix.harden }}" ]; then
+                # CMake starts every build's flags from these, the cases built through build.py too.
+                export CXXFLAGS="${{ matrix.harden }}" LDFLAGS="${{ matrix.harden_link }}"
+              fi
               if [ "$RUNNER_OS" = Windows ]; then
                 cases build cpp -DCMAKE_CXX_COMPILER=cl  # MSVC, from the developer environment
               else
@@ -101,7 +115,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: replay-proof-${{ matrix.lang }}-${{ matrix.os }}-${{ matrix.cxx || 'default' }}
+          name: replay-proof-${{ matrix.lang }}-${{ matrix.os }}-${{ matrix.cxx || 'default' }}${{ matrix.harden && '-hardened' || '' }}
           # The results, and each toolchain's calibration: the facts it measured (stage 3f).
           path: |
             replay-proof/results-*.json

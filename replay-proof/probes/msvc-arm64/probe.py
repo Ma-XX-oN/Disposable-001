@@ -8,10 +8,13 @@ instructions on one line, then builds and runs unwind.cpp (whether longjmp
 runs destructors), restore.cpp (whether RtlRestoreContext jumps back
 without unwinding) and record.cpp (whether it jumps back to a setjmp, given a
 STATUS_LONGJUMP record, unoptimised and optimised, and which registers the
-record supplies). Last it disassembles longjmp from the static vcruntime
+record supplies). Then it disassembles longjmp from the static vcruntime
 of each architecture Visual Studio has libraries for, to show when it calls
-RtlUnwind. Needs Visual Studio's tools for the architecture, found by
-vswhere; x64 is for trying the probe on an x64 machine.
+RtlUnwind. Last it builds harden.cpp with Control Flow Guard, CET shadow
+stack compatibility (x64) and EH continuation metadata, and runs each jump
+back there (`python probe.py <arch> harden` runs only that). Needs Visual
+Studio's tools for the architecture, found by vswhere; x64 is for trying the
+probe on an x64 machine.
 """
 
 import os
@@ -95,9 +98,44 @@ def longjmp_listings(arch, work):
       print('\n'.join(disassembled(f.read())))
 
 
+# harden.cpp's builds: the compiler's and the linker's switches for each protection. /CETCOMPAT is x64's only.
+HARDENED = [
+  ('plain', '', ''),
+  ('cfg', '/guard:cf', '/guard:cf'),
+  ('ehcont', '/guard:cf /guard:ehcont', '/guard:cf /guard:ehcont'),
+  ('cet', '', '/CETCOMPAT'),
+  ('all', '/guard:cf /guard:ehcont', '/guard:cf /guard:ehcont /CETCOMPAT'),
+]
+
+
+def hardened(arch, work):
+  """harden.cpp built with each protection, and each of its jumps run in a process of its own."""
+  shutil.copy(os.path.join(HERE, 'harden.cpp'), work)
+  for name, cl_flags, link_flags in HARDENED:
+    if 'CETCOMPAT' in link_flags and arch != 'x64':
+      print(f'=== harden-{name}: /CETCOMPAT is for x64 only')
+      continue
+    bat = os.path.join(work, f'harden-{name}.bat')
+    with open(bat, 'w', encoding='utf-8') as f:
+      f.write(f'@call "{vcvars(arch)}" >nul\n'
+              f'@cl /nologo /Od /Ob0 /EHsc /std:c++17 {cl_flags} /Fe:harden-{name}.exe harden.cpp /link {link_flags}\n')
+    proc = subprocess.run(['cmd', '/c', bat], cwd=work, capture_output=True, text=True, check=False)
+    if proc.returncode != 0:
+      print(f'=== harden-{name}: build failed\n{(proc.stdout + proc.stderr).strip()[-1500:]}')
+      continue
+    for how in ('restore', 'longjmp', 'zeroed'):
+      print(f'=== harden-{name} ({cl_flags or "-"}; link {link_flags or "-"}) {how}')
+      run = subprocess.run([os.path.join(work, f'harden-{name}.exe'), how], capture_output=True, text=True,
+                           check=False)
+      print(run.stdout.rstrip() + f'\nexit {run.returncode:#x}')
+
+
 def main():
   arch = sys.argv[1] if len(sys.argv) > 1 else 'arm64'
   work = tempfile.mkdtemp(prefix=f'msvc-{arch}-probe-')
+  if sys.argv[2:] == ['harden']:  # only the protections
+    hardened(arch, work)
+    return 0
   for f in ('ret.cpp', 'args.cpp', 'unwind.cpp', 'restore.cpp', 'record.cpp'):
     shutil.copy(os.path.join(HERE, f), work)
   bat = os.path.join(work, 'build.bat')
@@ -124,6 +162,7 @@ def main():
     run = subprocess.run([os.path.join(work, exe), *variant], capture_output=True, text=True, check=False)
     print(run.stdout.rstrip() + f'\nexit {run.returncode:#x}')
   longjmp_listings(arch, work)
+  hardened(arch, work)
   return 0
 
 
