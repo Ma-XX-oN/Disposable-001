@@ -359,6 +359,45 @@ struct CtorDtorAssign {
   ~CtorDtorAssign() { ++destroyed; }
   unsigned char b[N];
 };
+// The kinds whose copy and move constructors are trivial but whose destructor
+// isn't, which an ABI may pass by value in registers (MSVC: in integer
+// registers, as their bytes), as floating-point variants for the argument
+// probes: an ABI could pass one whose members are all floating point in
+// floating-point registers instead.
+template <class F, int C>
+struct DtorFloating {
+  F f[C];
+  ~DtorFloating() { ++destroyed; }
+};
+template <class F, int C>
+struct DtorAssignFloating {
+  F f[C];
+  DtorAssignFloating& operator=(const DtorAssignFloating& o) {
+    for (int k = 0; k < C; ++k) f[k] = o.f[k];
+    return *this;
+  }
+  ~DtorAssignFloating() { ++destroyed; }
+};
+template <class F, int C>
+struct CtorDtorFloating {
+  CtorDtorFloating() {
+    for (F& x : f) x = F{};
+  }
+  ~CtorDtorFloating() { ++destroyed; }
+  F f[C];
+};
+template <class F, int C>
+struct CtorDtorAssignFloating {
+  CtorDtorAssignFloating() {
+    for (F& x : f) x = F{};
+  }
+  CtorDtorAssignFloating& operator=(const CtorDtorAssignFloating& o) {
+    for (int k = 0; k < C; ++k) f[k] = o.f[k];
+    return *this;
+  }
+  ~CtorDtorAssignFloating() { ++destroyed; }
+  F f[C];
+};
 template <std::size_t N>
 struct CopyDtor {
   CopyDtor() { std::memset(b, 0, N); }
@@ -469,6 +508,11 @@ static_assert(key_v<CtorFloating<double, 2>> == key_v<Ctor<16>> && key_v<Private
                   key_v<AssignFloating<double, 2>> == key_v<Assign<16>> &&
                   key_v<CtorAssignFloating<double, 2>> == key_v<CtorAssign<16>>,
               "the floating-point variants have their kinds' keys");
+static_assert(key_v<DtorFloating<double, 2>> == key_v<Dtor<16>> &&
+                  key_v<DtorAssignFloating<double, 2>> == key_v<DtorAssign<16>> &&
+                  key_v<CtorDtorFloating<double, 2>> == key_v<CtorDtor<16>> &&
+                  key_v<CtorDtorAssignFloating<double, 2>> == key_v<CtorDtorAssign<16>>,
+              "the argument probes' floating-point variants have their kinds' keys");
 
 // ---- where a by-value result arrives -------------------------------------------
 
@@ -690,9 +734,26 @@ REPLAY_NOINLINE void take(P p) {
   param_seen = &p;
 }
 
+/** A byte each probe argument is filled with, so that its bytes can be told in a register. */
+constexpr unsigned char kArgPattern = 0x5A;
+
 template <class P>
 void call_take() {
-  take<P>(P{});
+  P p{};
+  std::memset(static_cast<void*>(&p), kArgPattern, sizeof p);
+  take<P>(std::move(p));
+}
+
+/**
+ * How an argument came: "address" when the first argument register holds the
+ * address of the parameter the function sees; "in place" when it holds the
+ * argument's own bytes; "elsewhere" otherwise, as in floating-point registers.
+ */
+std::string arg_came(guint64 arg0, std::size_t size) {
+  if (arg0 == reinterpret_cast<guint64>(param_seen)) return "address";
+  for (std::size_t k = 0; k < size && k < 8; ++k)
+    if (((arg0 >> (8 * k)) & 0xFF) != kArgPattern) return "elsewhere";
+  return "in place";
 }
 
 /** 1 when the function called destroys its by-value argument, before the call's full expression ends. */
@@ -730,6 +791,23 @@ void add_args(const char* variant, std::index_sequence<I...>) {
   add_arg<K<256>>(variant);
 }
 
+template <template <class, int> class K, class F>
+void add_floating_arg_kind(const char* variant) {
+  add_arg<K<F, 1>>(variant);
+  add_arg<K<F, 2>>(variant);
+  add_arg<K<F, 3>>(variant);
+  add_arg<K<F, 4>>(variant);
+}
+
+/** One to four members of type F, in each kind whose copy is trivial but whose destruction isn't. */
+template <class F>
+void add_floating_args(const char* variant) {
+  add_floating_arg_kind<DtorFloating, F>(variant);
+  add_floating_arg_kind<DtorAssignFloating, F>(variant);
+  add_floating_arg_kind<CtorDtorFloating, F>(variant);
+  add_floating_arg_kind<CtorDtorAssignFloating, F>(variant);
+}
+
 /** Only classes whose copy or destruction isn't trivial: a hook takes any other one as it's declared. */
 void add_all_args() {
   using Sizes = std::make_index_sequence<72>;
@@ -747,6 +825,12 @@ void add_all_args() {
   add_args<HasMove>("member", Sizes{});
   add_args<HasCopyDtor>("member", Sizes{});
   add_args<HasMoveDtor>("member", Sizes{});
+  add_floating_args<float>("all float");
+  add_floating_args<double>("all double");
+  add_floating_args<long double>("all long double");
+#ifdef REPLAY_PROBE_VECTOR
+  add_floating_args<REPLAY_PROBE_VECTOR>("all vector");
+#endif
 }
 
 ArgProbe* current_arg = nullptr;
@@ -865,7 +949,7 @@ int args_group() {
       param_seen = nullptr;
       p.call();
       current_arg = nullptr;
-      how = !p.seen ? "not seen" : p.arg0 == reinterpret_cast<guint64>(param_seen) ? "address" : "in place";
+      how = !p.seen ? "not seen" : arg_came(p.arg0, p.size);
     }
     int by_callee = p.destroyed_by ? p.destroyed_by() : -1;  // -1: its destructor is trivial
     std::printf("  [%d, %zu, \"%s\", \"%s\", %d]%s\n", p.key, p.size, p.variant, how.c_str(), by_callee,

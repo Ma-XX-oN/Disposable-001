@@ -1337,10 +1337,11 @@ constexpr bool class_by_value_v = !std::is_void_v<R> && !std::is_reference_v<R> 
 /**
  * intercept.cpp: makes `call()`, which calls the probe at `code`, the probe
  * jumping back (fact_back) once entered, and gives the registers that call
- * arrived with, as abi::kRegisterNames orders them. False when the call
- * wasn't seen.
+ * arrived with, as abi::kRegisterNames orders them, and if asked its first
+ * integer argument and its stack pointer. False when the call wasn't seen.
  */
-bool fact_registers(void* code, void (*call)(), unsigned long long* regs);
+bool fact_registers(void* code, void (*call)(), unsigned long long* regs, unsigned long long* first = nullptr,
+                    unsigned long long* sp = nullptr);
 /** intercept.cpp: back to fact_registers from a probe, the way calibration chose for the signal. */
 [[noreturn]] void fact_back();
 
@@ -1536,9 +1537,21 @@ constexpr int arg_mode() {
       return 0;
     } else {
       constexpr signed char how = calibration::by_address[abi::key_v<T>][abi::size_index(sizeof(T))];
-      return how == abi::kByAddress ? 1 : how == abi::kInPlace ? 2 : -1;
+      if (how == abi::kByAddress) return 1;
+      if (how == abi::kInPlace) return 2;
+      // Not settled: classes of this kind and size came different ways, as by
+      // their members. One whose copy and move constructors are trivial is
+      // taken as its bytes, as one of bytes comes, and Replay checks this very
+      // class before the first record (arg_fact_problem); any other is -1.
+      return abi::trivial_ctors_v<T>() ? 2 : -1;
     }
   }
+}
+
+/** Whether calibration settled how classes of T's kind and size come by value. */
+template <class T>
+constexpr bool arg_settled_v() {
+  return calibration::by_address[abi::key_v<T>][abi::size_index(sizeof(T))] != abi::kArgUnsettled;
 }
 
 /** Whether a hook takes the parameter as a reference: it comes by address, or isn't settled (Replay then refuses to run). */
@@ -1619,6 +1632,80 @@ void destroy_played_back(V&... v) {
   ((void)v, ...);
 #endif
 }
+
+// ---- calibration's facts on the recording's own by-value argument types ------------
+//
+// A class whose copy and move constructors are trivial can come by value in
+// registers, and the hook takes it as calibration measured for classes of its
+// kind and size: by address, or as its bytes. Before the first record Replay
+// passes each such class the hooks take to a probe and sees how it arrives.
+// The argument is made of bytes, not built: its copy is trivial, so passing it
+// copies the bytes, and the probe jumps back as soon as it's entered, so the
+// class's destructor never runs. None of its code runs.
+
+/** A probe taking a T by value: it jumps back once entered, so its parameter is never destroyed. */
+template <class T>
+REPLAY_NOINLINE void fact_take(T) {
+  fact_back();
+}
+
+/** A byte a probe's argument is filled with, so that its bytes can be told in a register. */
+constexpr unsigned char kFactPattern = 0x5A;
+
+template <class T>
+REPLAY_NOINLINE void fact_call_take() {
+  alignas(T) unsigned char bytes[sizeof(T)];
+  std::memset(bytes, kFactPattern, sizeof bytes);
+  fact_take<T>(*std::launder(reinterpret_cast<T*>(bytes)));
+}
+
+/** "" when a T taken by value arrives as the hook takes it, else what didn't. */
+template <class A>
+std::string arg_fact_problem() {
+  using T = Plain<A>;
+  unsigned long long regs[abi::kRegisterCount] = {}, first = 0, sp = 0;
+  std::string what = type_name(typeid(T)) + ", taken by value,";
+  if (!fact_registers(code_address(&fact_take<T>), &fact_call_take<T>, regs, &first, &sp))
+    return what + " wasn't seen arriving at its probe";
+  bool in_place = true;  // the first argument register holds its bytes
+  for (std::size_t k = 0; k < sizeof(T) && k < 8; ++k) in_place = in_place && ((first >> (8 * k)) & 0xFF) == kFactPattern;
+  bool by_address = false;  // it holds the address of a copy of them, on the caller's stack
+  if (!in_place && first >= sp && first - sp < 0x10000) {
+    const auto* copy = reinterpret_cast<const unsigned char*>(static_cast<std::uintptr_t>(first));
+    by_address = true;
+    for (std::size_t k = 0; k < sizeof(T); ++k) by_address = by_address && copy[k] == kFactPattern;
+  }
+  constexpr int mode = arg_mode<A>();
+  if ((mode == 2 && in_place) || (mode == 1 && by_address)) return "";
+  std::string came = in_place ? "in registers, as its bytes" : by_address ? "by address"
+                                                                         : "another way, as in floating-point registers";
+  std::string hook = mode == 1 ? "by address" : "as its bytes";
+  std::string why = arg_settled_v<T>() ? "as calibration measured classes of its kind and size to come"
+                                       : "as one of bytes comes, since calibration found classes of its kind and size "
+                                         "coming different ways";
+  return what + " comes " + came + ", but a hook takes it " + hook + ", " + why +
+         ", so a function taking it can't be hooked";
+}
+
+template <class A>
+void add_arg_check(std::vector<FactCheck>& out) {
+  using T = Plain<A>;
+  if constexpr (!std::is_reference_v<A> && std::is_class_v<T> && !writable_v<A> && !is_pointer_like_v<A>) {
+    if constexpr (abi::trivial_ctors_v<T>() && (arg_mode<A>() == 1 || arg_mode<A>() == 2))
+      out.push_back({std::string("arg ") + typeid(T).name(), [] { return arg_fact_problem<A>(); }});
+  }
+}
+
+/** The checks of how a hook's by-value class parameters arrive, for a function taking these. */
+template <class Params>
+struct ArgFactChecks;
+template <class... A>
+struct ArgFactChecks<std::tuple<A...>> {
+  static void add(std::vector<FactCheck>& out) {
+    (add_arg_check<A>(out), ...);
+    (void)out;
+  }
+};
 
 template <auto P, class M = decltype(P)>
 struct Hook;
@@ -1707,6 +1794,7 @@ Entry hooked_method(const char* id, const char* cls) {
   e.unsettled = Unsettled<typename Traits<decltype(P)>::Params>::names();
   using R = typename Traits<decltype(P)>::Ret;
   if constexpr (class_by_value_v<R>) e.fact_checks.push_back(result_fact_check<R>(!e.free));
+  ArgFactChecks<typename Traits<decltype(P)>::Params>::add(e.fact_checks);
   return e;
 }
 
@@ -1850,6 +1938,7 @@ Entry hooked_constructor(const char* id, const char* cls, const char* new_id = "
                   ctor_hook<C, 2, A...>(plain_id, new_form, new_array_form),
                   ctor_hook<C, 3, A...>(plain_id, new_form, new_array_form)};
   e.unsettled = Unsettled<std::tuple<A...>>::names();
+  ArgFactChecks<std::tuple<A...>>::add(e.fact_checks);
   return e;
 }
 

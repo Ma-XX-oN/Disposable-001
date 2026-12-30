@@ -220,9 +220,15 @@ decision of 2026-12-29 on `teardown`:
   not-implemented signal skips the destructors of the frames it leaves. The
   probe classes have every kind `replay_abi.hpp` tells apart, at every size
   from 1 to 72 bytes and four larger ones, in variants that differ only by
-  what C++'s traits can't show; where variants disagree, the kind and size
-  are unsettled: a result is bound at its first use, and a function taking
-  one by value can't be hooked. Where calls within a file arrive misaligned,
+  what C++'s traits can't show (such as an empty base; members all floats, doubles,
+  long doubles or 16-byte vectors, for results and arguments alike; long
+  longs, for results); where variants disagree, the kind and size are
+  unsettled: a result
+  is bound at its first use, and a hook takes a by-value argument of a kind
+  whose copy and move constructors are trivial as its bytes, the way a class
+  of integers comes, checked on the recording's own class (below); a
+  function taking any other unsettled class by value can't be hooked. Where
+  calls within a file arrive misaligned,
   the hooks realign their stack;
 - the facts are kept in `cpp/replay/.calibration/`, by a fingerprint of the
   toolchain, the view and Replay's C++ sources, so each toolchain is measured
@@ -265,6 +271,16 @@ decision of 2026-12-29 on `teardown`:
   fact that doesn't hold for the type is ERROR `platform_check_failed`
   naming it (case 126; the self-check's own run does this first, so case
   124's faked fact is now refused there);
+- by-value arguments are checked the same way, per class: for each class
+  whose copy and move constructors are trivial that a hook takes by value,
+  a probe taking that very class is passed one made of a byte pattern, not
+  built, and jumps back as soon as it's entered, so none of the class's code
+  runs, not even its destructor; the probe sees whether the first argument
+  register holds the pattern (in place) or the address of a copy of it on
+  the caller's stack (by address). A class that comes another way than the
+  hook takes it, such as in floating-point registers where the hook takes
+  integer ones, is ERROR `platform_check_failed` naming it, and only then
+  (case 129, Token's fact faked with `REPLAY_CALIBRATION_FAKE`);
 - a name a result comes back to with no pointer to it is bound at its first
   use: the receiver of a call on it, as before, and now also an argument
   that refers to it (a reference or a pointer) or the source of a copy or
@@ -433,6 +449,7 @@ under test (`<lang>/src/`) with `<lang>/stages/<state>/` laid over it.
 | 126 | written | maker | implementation | C++ only, where `Wrapped` from a free function lands faked after calibration's check: ERROR `platform_check_failed` before the first record, naming `Wrapped` |
 | 127 | written | maker-first-use | implementation | C++ only: PASS, a name bound at its first use: a reference, a pointer, the source of a copy |
 | 128 | written | maker-first-copy | implementation | C++ only: FAIL `argument_mismatch`, interaction 2, call 2: a name's first use a by-value argument |
+| 129 | written | plan | implementation | C++ only, how `Token` comes by value faked to the opposite of what calibration measured: ERROR `platform_check_failed` before the first record, naming `Token` |
 
 ## Running the cases
 

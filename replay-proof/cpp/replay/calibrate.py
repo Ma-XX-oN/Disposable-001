@@ -81,15 +81,21 @@ def fakes():
 
 
 def fake(facts):
-  """Proof only: REPLAY_CALIBRATION_FAKE="result <member|free> <key> <size index>=<register>" overrides a measured
-  fact before the self-check runs, to show the self-check catches a wrong one. (REPLAY_CALIBRATION_FAKE_PROBE,
-  which calibrate.cpp reads, fakes a register the probes found, to show the check by writing through it refuses
-  it.)"""
+  """Proof only: REPLAY_CALIBRATION_FAKE="result <member|free> <key> <size index>=<register>" or
+  "by_address <key> <size index>=<0|1>" overrides a measured fact before the self-check runs, to show the checks
+  catch a wrong one. (REPLAY_CALIBRATION_FAKE_PROBE, which calibrate.cpp reads, fakes a register the probes found,
+  to show the check by writing through it refuses it.)"""
   wanted = os.environ.get('REPLAY_CALIBRATION_FAKE')
-  if wanted and 'result' in facts:
-    name, value = wanted.split('=')
-    _, kind, key, index = name.split()
+  if not wanted:
+    return
+  name, value = wanted.split('=')
+  parts = name.split()
+  if parts[0] == 'result' and 'result' in facts:
+    _, kind, key, index = parts
     facts['result'][(kind, int(key), int(index))] = facts['registers'].index(value)
+  elif parts[0] == 'by_address' and 'by_address' in facts:
+    _, key, index = parts
+    facts['by_address'][(int(key), int(index))] = int(value)
 
 
 def fingerprint(view, toolchain, jumps):
