@@ -1943,7 +1943,7 @@ Entry hooked_constructor(const char* id, const char* cls, const char* new_id = "
   return e;
 }
 
-/** A copy (Move false) or move (Move true) assignment operator of T: confirms a `copy` or `move`. */
+/** A copy (Move false) or move (Move true) assignment operator of T: confirms a declared copy or move. */
 template <class T, bool Move>
 struct AssignHook {
   using Source = std::conditional_t<Move, T&&, const T&>;
@@ -1982,7 +1982,7 @@ Entry assign_entry() {
 
 /**
  * Hooks on the copy and move assignment operators of the type P returns, so
- * that Replay sees a `copy` or `move` happen. A trivially copyable type has
+ * that Replay sees a declared copy or move happen. A trivially copyable type has
  * none to hook: it's copied byte for byte.
  */
 template <auto P>

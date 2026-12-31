@@ -10,7 +10,7 @@ Runs one recording in one view:
   which checks its receiver, arguments and order, calls the real function,
   and plays the call back when it raises the not-implemented signal.
 
-Returned objects are bound with `set` or copied with `copy`, and checked by
+Returned objects are bound with `set` or copied with `copied`, and checked by
 `check` calls on the object (REPLAY.md "Returned objects"); a played-back
 call returns an object made with object.__new__, or raises an exception made
 as REPLAY.md "Played-back exceptions" says.
@@ -87,7 +87,7 @@ def is_call(form):
 def uses_move(value):
   """Whether a recording value declares a move anywhere."""
   if isinstance(value, dict):
-    return 'move' in value or any(uses_move(v) for v in value.values())
+    return 'moved' in value or any(uses_move(v) for v in value.values())
   if isinstance(value, list):
     return any(uses_move(v) for v in value)
   return False
@@ -109,7 +109,7 @@ def same_value(expected, actual):
   return False
 
 
-FORM_KEYS = ('set', 'get', 'copy', 'move', 'fn', 'obj')
+FORM_KEYS = ('set', 'get', 'copied', 'moved', 'fn', 'obj')
 QUALIFIERS = ('type', 'epsilon', 'compare')
 QUALIFIED = re.compile(r'^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*$')
 PLACEHOLDERS = ('actual', 'expected', 'value')
@@ -233,7 +233,7 @@ class Engine:
     for number, rec in enumerate(self.records, 2):
       check_forms(rec, number)
       if uses_move(rec):
-        raise RecordingError(f'recording line {number}: "move" needs a language with a standard way '
+        raise RecordingError(f'recording line {number}: "moved" needs a language with a standard way '
                              'to move objects, and Python has none')
     self.view = view
     self.names = {}           # plain and dotted names -> bound object or value
@@ -247,7 +247,7 @@ class Engine:
     self.depth = 0            # > 0 while an intercepted function's own code runs
     self.internal = False     # True while Replay itself calls the code (check calls)
     self.own = None           # (owner, attribute) of the top-level call Replay is making, until its wrapper
-    self.copies_made = {}     # name -> the copy a top-level {"copy": name} argument made in this record
+    self.copies_made = {}     # name -> the copy a top-level {"copied": name} argument made in this record
     self.top = None           # index of the running top-level record
     self.expected = []        # its calls, then a result written as a call
     self.cursor = 0           # next entry of self.expected
@@ -551,9 +551,9 @@ class Engine:
     """The value the harness passes: in, typed, or an out or in/out container it checks afterwards."""
     if isinstance(form, dict) and 'get' in form:
       return self.get(form['get'])
-    if isinstance(form, dict) and 'copy' in form:  # a copy of a bound object, the harness's own
-      made = copy.copy(self.get(form['copy']))
-      self.copies_made[form['copy']] = made  # calls on it are listed under the name (REPLAY.md "Names")
+    if isinstance(form, dict) and 'copied' in form:  # a copy of a bound object, the harness's own
+      made = copy.copy(self.get(form['copied']))
+      self.copies_made[form['copied']] = made  # calls on it are listed under the name (REPLAY.md "Names")
       return made
     if isinstance(form, dict) and 'set' in form:  # out or in/out: a container the function fills
       if 'value' in form:
@@ -570,7 +570,7 @@ class Engine:
       want = self.get(form['get'])
       return want is actual if not isinstance(want, (int, float, str, bool, type(None))) \
           else same_value(want, actual)
-    if isinstance(form, dict) and 'copy' in form:  # checked by check_copies, as copy_mismatch
+    if isinstance(form, dict) and 'copied' in form:  # checked by check_copies, as copy_mismatch
       return True
     if isinstance(form, dict) and 'set' in form:  # out or in/out: only what goes in is checked here
       if 'value' not in form:
@@ -591,12 +591,12 @@ class Engine:
   def check_copies(self, rec, args, call, actual):
     """Each argument recorded as a copy must not be the named object (REPLAY.md "Names")."""
     for k, form in enumerate(rec.get('pargs', [])):
-      if isinstance(form, dict) and 'copy' in form and k < len(args):
-        source = self.get(form['copy'])
+      if isinstance(form, dict) and 'copied' in form and k < len(args):
+        source = self.get(form['copied'])
         if args[k] is source or type(args[k]) is not type(source):
           what = 'is the named object itself' if args[k] is source else f'is a {type(args[k]).__name__}'
           self.fail('copy_mismatch', f'{rec["fn"]}: argument {k + 1} {what}, but the recording declares a '
-                    f'copy of {form["copy"]}', call, {'copy': form['copy']}, actual)
+                    f'copy of {form["copied"]}', call, {'copied': form['copied']}, actual)
         self.confirmed += 1
 
   def check_outs(self, rec, args, call):
@@ -635,7 +635,7 @@ class Engine:
         self.fail('result_mismatch', f'expected the value bound to {form["get"]}, '
                   f'got {jsonable(actual)!r}', call, form, got, check=check)
       return
-    if isinstance(form, dict) and ('set' in form or 'copy' in form):
+    if isinstance(form, dict) and ('set' in form or 'copied' in form):
       if 'expected' in form and not self.out_matches(form, actual):
         self.fail('result_mismatch', f'expected {form["expected"]!r}, got {jsonable(actual)!r}',
                   call, form, got, check=check)
@@ -645,7 +645,7 @@ class Engine:
       if 'set' in form:
         self.bind(form['set'], actual)
       else:
-        self.copied(form['copy'], actual, call)
+        self.copied(form['copied'], actual, call)
       self.run_checks(form, actual, call)
       return
     if not (self.typed_matches(form, actual, 'expected') if is_typed(form) else self.plain_matches(form, actual)):
@@ -663,11 +663,11 @@ class Engine:
     top-level record's own, on any bound name, with no subject.
 
     In Python the returned object is the named one (`set`), or the one the
-    code copies afterwards (`copy`), so calls on the name go to it.
+    code copies afterwards (`copied`), so calls on the name go to it.
     """
     if os.environ.get('REPLAY_CHECKS') == '0':
       return  # the controller's second run, which shows whether a check changed what the code sees
-    name = form.get('set', form.get('copy'))
+    name = form.get('set', form.get('copied'))
     for k, chk in enumerate(form.get('check', []), 1):
       obj_name = chk.get('obj', {}).get('get')
       target = subject if obj_name == name else self.get(obj_name)
@@ -707,7 +707,7 @@ class Engine:
       value = self.build_value(form, 'expected')
       self.self_check(form, value, call)
       return value
-    if isinstance(form, dict) and ('set' in form or 'copy' in form):
+    if isinstance(form, dict) and ('set' in form or 'copied' in form):
       if 'expected' in form:
         value = self.build_value(form, 'expected')
         self.self_check(form, value, call)
@@ -723,7 +723,7 @@ class Engine:
       if 'set' in form:
         self.bind(form['set'], value)
       else:
-        self.copied(form['copy'], value, call)
+        self.copied(form['copied'], value, call)
       return value
     return self.value(form)
 
@@ -926,7 +926,7 @@ class Engine:
         raise RecordingError(f'{name}: {owner} has no member {member}')
       if held is source:
         self.fail('copy_mismatch', f'{name} is the object the call returned, not a copy of it',
-                  label, {'copy': name}, None, [])
+                  label, {'copied': name}, None, [])
       self.confirmed += 1
     self.run_checks(rec, None, None)  # the record's own checks, on any bound name, now the call has returned
     self.verified += 1

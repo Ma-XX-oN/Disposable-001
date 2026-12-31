@@ -101,7 +101,7 @@ struct State {
   const char* own_call = nullptr;
   bool own_seen = false;          // its hook has passed it through
   const void* own_self = nullptr; // the object it was called on, or is building
-  // The copies a top-level {"copy": name} argument made, by name: the code
+  // The copies a top-level {"copied": name} argument made, by name: the code
   // under test calls its copy, which the recording lists under the name.
   std::map<std::string, const void*> copy_aliases;
 };
@@ -219,7 +219,7 @@ Name& lookup(const std::string& name) {
  */
 bool value_form(const Json& form) {
   if (form.kind != Json::Object) return true;  // a literal, null among them, or an array
-  for (const char* key : {"set", "get", "copy", "move", "fn", "obj"})
+  for (const char* key : {"set", "get", "copied", "moved", "fn", "obj"})
     if (form.has(key)) return false;
   if (form.has("type") || form.has("epsilon"))
     return form.has("value") || form.has("expected") || form.has("pargs");
@@ -364,10 +364,10 @@ Args call_args(const Json& forms, const std::string& base) {
         a.object = const_cast<void*>(n.ptr);
       else
         a.typed = n.value;
-    } else if (f.has("copy") || f.has("move")) {  // a by-value object copied or moved from a bound one
+    } else if (f.has("copied") || f.has("moved")) {  // a by-value object copied or moved from a bound one
       a.source = true;
-      a.move = f.has("move");
-      a.object = const_cast<void*>(lookup(f[a.move ? "move" : "copy"].s).ptr);
+      a.move = f.has("moved");
+      a.object = const_cast<void*>(lookup(f[a.move ? "moved" : "copied"].s).ptr);
     } else if (f.has("set")) {  // out or in/out: starts as its value, or default-constructed
       if (f.has("value"))
         a.value = value_at(at(base, ".a", k));
@@ -476,7 +476,7 @@ void check_result(const Json* form, const Ret& actual, const Json& call, const s
     bind_value(name, actual.copy ? actual.copy(actual.addr) : nullptr);
     return;
   }
-  if (form->has("copy") || form->has("move"))
+  if (form->has("copied") || form->has("moved"))
     fail_error("invalid_recording", "a top-level call's result is Replay's own; it's bound with set, not copied or moved");
   if (!value_form(*form)) return;  // a type alone, which the signature fixes in C++
   if (!value_equals(path, actual.addr))
@@ -525,7 +525,7 @@ void check_out(const Json& form, std::size_t index, const View& actual, const Js
   Pending p = s.pending;
   s.pending.active = false;
   Json want = Json::object();
-  want.set(p.move ? "move" : "copy", p.name);
+  want.set(p.move ? "moved" : "copied", p.name);
   fail(p.move ? "move_mismatch" : "copy_mismatch",
        p.name + " was never " + (p.move ? "moved" : "copied") + " into from what the call returned", label(p.call), &want,
        nullptr, Json::array());
@@ -534,8 +534,8 @@ void check_out(const Json& form, std::size_t index, const View& actual, const Js
 /** A result copied or moved into a name (REPLAY.md "Names"): wait for the assignment that does it. */
 void transfer(const CallState& call, const Json& form, const void* object, bool reference, bool trivial, bool real) {
   State& s = st();
-  bool move = form.has("move");
-  std::string name = form[move ? "move" : "copy"].s;
+  bool move = form.has("moved");
+  std::string name = form[move ? "moved" : "copied"].s;
   const Name& target = lookup(name);
   if (!target.object) fail_error("invalid_recording", name + " isn't an object, so nothing can be copied or moved into it");
   std::string path = path_of(s.top, call.index);
@@ -856,7 +856,7 @@ Internal::~Internal() { st().in_init = previous_; }
 void keep(std::unique_ptr<SlotBase> slot) { st().kept.push_back(std::move(slot)); }
 
 /**
- * Whether `self` stands for `name` as the copy a top-level {"copy": name}
+ * Whether `self` stands for `name` as the copy a top-level {"copied": name}
  * argument made, which the code under test calls in its place (REPLAY.md
  * "Names"). The copy's address isn't known before its first call, since a
  * type copied byte for byte has no constructor to hook, so the receiver of
@@ -866,7 +866,7 @@ bool copy_of(const std::string& name, const void* self) {
   State& s = st();
   bool copied = false;
   for (const Json& a : s.records[static_cast<size_t>(s.top)]["pargs"].a)
-    copied = copied || (a.kind == Json::Object && a.has("copy") && a["copy"].s == name);
+    copied = copied || (a.kind == Json::Object && a.has("copied") && a["copied"].s == name);
   if (!copied) return false;
   auto it = s.copy_aliases.find(name);
   if (it != s.copy_aliases.end()) return it->second == self;
@@ -924,9 +924,9 @@ CallState begin_call(const char* id, const void* self, const Json& args, bool ct
   for (size_t k = 0; same && k < want_args.a.size(); ++k) {
     const Json& form = want_args.a[k];
     const View& view = views[k];
-    if (form.has("copy") || form.has("move")) {  // the parameter must have been copied or moved from the name
-      bool move = form.has("move");
-      std::string name = form[move ? "move" : "copy"].s;
+    if (form.has("copied") || form.has("moved")) {  // the parameter must have been copied or moved from the name
+      bool move = form.has("moved");
+      std::string name = form[move ? "moved" : "copied"].s;
       Name& source = lookup(name);
       auto it = view.identity ? s.constructions.find(view.identity) : s.constructions.end();
       if (source.object && source.first_use && it != s.constructions.end() && it->second.first == move) {
@@ -942,7 +942,7 @@ CallState begin_call(const char* id, const void* self, const Json& args, bool ct
                            : it->second.first          ? "was moved"
                                                        : "was copied";
         Json want = Json::object();
-        want.set(move ? "move" : "copy", name);
+        want.set(move ? "moved" : "copied", name);
         fail(move ? "move_mismatch" : "copy_mismatch",
              std::string(id) + ": argument " + std::to_string(k + 1) + " " + what + ", but the recording declares a " +
                  (move ? "move" : "copy") + " of " + name,
@@ -999,7 +999,7 @@ void end_real(const CallState& call, const Ret& result, const void* self) {
     if (name.find('.') != std::string::npos) s.members.push_back({name, "its constructor built"});
   } else {
     const Json* form = exp.has("result") ? &exp["result"] : nullptr;
-    if (form && (form->has("copy") || form->has("move"))) {
+    if (form && (form->has("copied") || form->has("moved"))) {
       transfer(call, *form, result.object, result.reference, result.trivial, true);
     } else if (form && form->has("set") && !set_with_value(*form) && result.object && !result.reference) {
       // By value: the name is the caller's object; checks run on the hook's copy of the result, its equal.
@@ -1094,7 +1094,7 @@ const ValueEntry* object_entry(const CallState& call) {
 
 void played_object(const CallState& call, const Json& form, const void* object, bool reference, bool trivial,
                    const void* slot) {
-  if (form.has("copy") || form.has("move")) {
+  if (form.has("copied") || form.has("moved")) {
     transfer(call, form, object, reference, trivial, false);
     return;
   }
@@ -1142,7 +1142,7 @@ void assigned(bool move, const void* target, const void* source) {
   bool other_source = p.source && source != p.source;
   if (move != p.move || other_source) {
     Json want = Json::object();
-    want.set(p.move ? "move" : "copy", p.name);
+    want.set(p.move ? "moved" : "copied", p.name);
     Json actual = Json::object();
     actual.set("assignment", move ? "move" : "copy").set("from_returned_object", Json::boolean(!other_source));
     fail(p.move ? "move_mismatch" : "copy_mismatch",

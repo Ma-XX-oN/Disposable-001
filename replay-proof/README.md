@@ -178,7 +178,7 @@ Stage 3e covers what stage 3d left, and the user's decisions of 2026-12-28:
 - a check that changes what the code under test sees: the controller runs a
   recording that has check calls again with `REPLAY_CHECKS=0`, and runs that
   end differently are FAIL `check_side_effect` (case 108);
-- a callable passed by value, `{"copy": "cmp"}`, whose calls on its copy the
+- a callable passed by value, `{"copied": "cmp"}`, whose calls on its copy the
   recording lists under `cmp` (cases 109 and 110);
 - a record's own `check`, made once its call has returned, on any name: the
   user's Stack example, on the C++ Shelf and the Python Stack, whose `peek`

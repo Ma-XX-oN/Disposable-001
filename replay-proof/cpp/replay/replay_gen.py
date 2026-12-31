@@ -45,7 +45,7 @@ OPERATOR = re.compile(r'operator\s*(?:\(\)|\[\]|new\s*\[\]|delete\s*\[\]|new|del
                       r'&&|\|\||\+\+|--|[-+*/%^&|]=|[-+*/%^&|~!=<>,]|""\s*_\w+)')
 CONVERSION = re.compile(r'operator\s+[A-Za-z_:][^()]*')
 INCLUDE = re.compile(r'^#include\s*(?:"[^"\n]+"|<[^>\n]+>)$')
-FORM_KEYS = ('set', 'get', 'copy', 'move', 'fn', 'obj')
+FORM_KEYS = ('set', 'get', 'copied', 'moved', 'fn', 'obj')
 FLOATS = ('float', 'double', 'long double')
 
 
@@ -525,7 +525,7 @@ def generate(recording, view):
         values[f'{base}.val'] = (f'replay::from_value<{r}>("{base}.val", '
                                  f'+[]() -> replay::Plain<{r}> {{ return {name}({args}); }})')
       elif (r and matched and isinstance(result, dict) and any(k in result for k in ('pargs', 'value', 'type'))
-            and any(k in result for k in ('set', 'move', 'copy'))):
+            and any(k in result for k in ('set', 'moved', 'copied'))):
         # A played-back object, of the class `type` names (which may derive
         # from the one returned, as for an abstract one), built from `pargs`
         # or `value`, or with its default constructor.
@@ -572,13 +572,13 @@ def generate(recording, view):
     if matched:  # an argument copied or moved into a by-value parameter: hook that type's constructors
       params = parse(full(entry_['fn']))['params']
       for k, form in enumerate(entry_.get('pargs', [])):
-        if isinstance(form, dict) and ('copy' in form or 'move' in form) and k < len(params):
+        if isinstance(form, dict) and ('copied' in form or 'moved' in form) and k < len(params):
           t = params[k]
           transfers[f'ctor {t}'] = f'replay::copy_constructors<{t}>("{t}")'
     result = entry_.get('result')
     if not isinstance(result, dict):
       return
-    if matched and ('copy' in result or 'move' in result):
+    if matched and ('copied' in result or 'moved' in result):
       f = parse(full(entry_['fn']))
       transfers[f['id']] = f'replay::assignments<{pointer(f)}>()'
     if matched and '.' in result.get('set', ''):  # a member initialised in place from the result

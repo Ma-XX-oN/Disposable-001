@@ -1,4 +1,4 @@
 {"surface": {"run": ["python", "-m", "replay", "--surface"]}, "implementation": {"run": ["python", "-m", "replay", "--implementation"]}, "imports": ["from client import Client", "from pool import Pool", "from init_proof import setup, teardown"], "init": {"setup": "setup()", "teardown": "teardown()"}}
 {"fn": "Pool.__init__", "pargs": [2], "ctor": {"set": "p"}}
 {"fn": "Client.__init__", "pargs": [{"get": "p"}], "ctor": {"set": "cl"}}
-{"obj": {"get": "cl"}, "fn": "Client.connect", "result": "", "calls": [{"obj": {"get": "p"}, "fn": "Pool.take", "result": {"move": "cl.conn"}}]}
+{"obj": {"get": "cl"}, "fn": "Client.connect", "result": "", "calls": [{"obj": {"get": "p"}, "fn": "Pool.take", "result": {"moved": "cl.conn"}}]}
