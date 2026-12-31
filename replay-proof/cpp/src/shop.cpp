@@ -57,11 +57,17 @@ void free_conn(Conn* c) {
 
 FreedConn make_fconn(const std::string& name) { return FreedConn(new Conn(name), &free_conn); }
 
+std::shared_ptr<Conn> make_shared_conn(const std::string& name) {
+  return std::shared_ptr<Conn>(new Conn(name), ConnDeleter{});
+}
+
 Pool2::Pool2() = default;
 
 std::unique_ptr<Conn, ConnDeleter> Pool2::open(const std::string& name) const { return make_conn(name); }
 
 FreedConn Pool2::open_plain(const std::string& name) const { return make_fconn(name); }
+
+std::shared_ptr<Conn> Pool2::share(const std::string& name) const { return make_shared_conn(name); }
 
 Shop::Shop(const Pool2& pool) : pool_(pool) {}
 
@@ -123,6 +129,16 @@ int Shop::connect_plain() const {
     length = static_cast<int>(c->name().size());
   }
   return (conns_freed - before) * 100 + length;
+}
+
+int Shop::connect_shared() const {
+  int before = ConnDeleter::deleted;
+  int length = 0;
+  {
+    std::shared_ptr<Conn> c = pool_.share("db333");
+    length = static_cast<int>(c->name().size());
+  }
+  return (ConnDeleter::deleted - before) * 100 + length;
 }
 
 int Shop::cookied() const {

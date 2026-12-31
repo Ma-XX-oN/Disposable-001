@@ -516,8 +516,9 @@ def generate(recording, view):
       elif r and isinstance(result, dict) and 'set' in result and 'expected' in result:
         add_value(f'{base}.res', r, written(result, 'expected'), matched, True, eps, exact(result))
       elif r and matched and isinstance(result, dict) and 'from' in result:
-        # A played-back std::unique_ptr with a deleter of its own: from the
-        # function that makes objects for that deleter, called for real.
+        # A played-back smart pointer from the function that makes objects
+        # for its deleter, called for real: a std::unique_ptr with a deleter
+        # of its own, or a std::shared_ptr whose recording names `from`.
         src = result['from']
         g = parse(full(src['fn']))
         args = ', '.join(render(a, arg_type(g, n)) for n, a in enumerate(src.get('pargs', [])))

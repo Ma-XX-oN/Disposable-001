@@ -973,9 +973,10 @@ void keep(std::unique_ptr<SlotBase> slot);
  * one (REPLAY.md "Returned objects").
  */
 /**
- * A played-back `std::unique_ptr` with a custom deleter (REPLAY.md "Returned
- * objects"): `make` calls the function that makes objects for that deleter,
- * as the recording's `from` names it, so the deleter frees what it expects.
+ * A played-back smart pointer from the function the recording's `from` names
+ * (REPLAY.md "Returned objects"), which `make` calls, so that it carries the
+ * deleter that function gives: a `std::unique_ptr` with a custom deleter must
+ * come so, and a `std::shared_ptr`, whose type never shows its deleter, may.
  */
 template <class R>
 ValueEntry from_value(const char* path, Plain<R> (*make)()) {
@@ -1064,6 +1065,14 @@ R played_back_object(const CallState& call, const Json& form, const char* id, co
       if (!e || !e->from)
         fail_error("invalid_recording", std::string(id) + ": a played-back " + type_name(typeid(T)) +
                                             " has a deleter of its own, so its object comes from the function `from` names");
+      T made = make_value<T>(*e);
+      played_object(call, form, made.get(), true, false, nullptr);
+      return made;
+    } else if (e && e->from) {
+      // A smart pointer whose type shows no deleter of its own, as a
+      // std::shared_ptr's never does, made by the function `from` names, so
+      // that it carries the deleter that function gives (tentative, the user:
+      // "Not sure but try it for now").
       T made = make_value<T>(*e);
       played_object(call, form, made.get(), true, false, nullptr);
       return made;

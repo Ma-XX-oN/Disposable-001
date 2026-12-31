@@ -305,6 +305,15 @@ waits for (cases 131 to 135):
   and the call waiting for the thread stops once it returns; before, both
   cases reported the `IndexError` the waiting call met instead.
 
+A `std::shared_ptr`'s deleter, tentatively (the user, 2026-12-31: "Not sure
+but try it for now"; C++ only, cases 136 to 140): its type doesn't show its
+deleter, so `from` can't be required, as for a `std::unique_ptr` with one,
+but may be given. Played back with `from`, the `std::shared_ptr` comes from
+the function it names, deleter and all (case 137); without it, Replay builds
+the object, which `delete` frees, so code that relies on the real deleter
+gets another answer (case 138). A real one Replay receives is held, and its
+deleter runs, at the end of the run (case 140).
+
 MinGW: every case builds and runs with MSYS2's MinGW-w64 GCC and Clang, in
 CI (a `windows-latest` job each) and locally. Put `C:\msys64\mingw64\bin`
 (GCC) or `C:\msys64\clang64\bin` (Clang) first on `PATH`, set
@@ -474,6 +483,11 @@ under test (`<lang>/src/`) with `<lang>/stages/<state>/` laid over it.
 | 133 | calc-skeleton | worker | implementation | PASS: two calls played back on the worker threads, one real |
 | 134 | calc-skeleton | worker | surface | FAIL `not_implemented`, interaction 4: the signal on a worker thread with no hook there |
 | 135 | worker-wrong | worker | implementation | FAIL `argument_mismatch`, interaction 4, call 1: a wrong argument on the worker thread |
+| 136 | written | shop-shared | implementation | C++ only: PASS, a `std::shared_ptr` with a deleter of its own, real |
+| 137 | shop-deps-skeleton | shop-shared | implementation | C++ only: PASS, played back from `make_shared_conn` (`from`), whose deleter frees the Conn |
+| 138 | shop-deps-skeleton | shop-shared-plain | implementation | C++ only: FAIL `result_mismatch`, interaction 3, "expected 105, got 5": no `from`, so Replay's own Conn, freed by `delete` |
+| 139 | written | shop-shared-plain | implementation | C++ only: PASS, the same recording with the call real |
+| 140 | written | shop-shared-held | implementation | C++ only: PASS, a real `std::shared_ptr` with its deleter held by Replay to the end of the run |
 
 ## Running the cases
 

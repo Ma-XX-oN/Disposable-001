@@ -91,6 +91,13 @@ extern int conns_freed;
 /** The function that makes objects for free_conn: written with the skeleton, as a constructor is. */
 FreedConn make_fconn(const std::string& name);
 
+/**
+ * The function that makes the Conns Pool2::share gives: shared, and freed by
+ * ConnDeleter, which a std::shared_ptr's type doesn't show. Written with the
+ * skeleton, as a constructor is.
+ */
+std::shared_ptr<Conn> make_shared_conn(const std::string& name);
+
 /** Opens connections. */
 class Pool2 {
  public:
@@ -99,6 +106,8 @@ class Pool2 {
   std::unique_ptr<Conn, ConnDeleter> open(const std::string& name) const;
   /** @return A new connection named name, which free_conn frees. */
   FreedConn open_plain(const std::string& name) const;
+  /** @return A new connection named name, shared, which ConnDeleter frees. */
+  std::shared_ptr<Conn> share(const std::string& name) const;
 };
 
 /** Makes parts, and uses a connection. */
@@ -122,6 +131,8 @@ class Shop {
   int connect() const;
   /** @return 100 times the Conns free_conn freed, plus the name's length. */
   int connect_plain() const;
+  /** @return 100 times the Conns ConnDeleter freed, plus the name's length, through a std::shared_ptr. */
+  int connect_shared() const;
   /** @return The sum of the values of two Tagged made by one `new[]`, which keeps a count before them. */
   int cookied() const;
   /** @return The sum of the values of two Plain made by `new Plain[2]`, each by its default constructor. */

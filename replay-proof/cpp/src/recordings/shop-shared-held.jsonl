@@ -1,0 +1,4 @@
+{"surface": {"build": ["python", "build.py", "surface"], "run": ["python", "run.py", "surface"]}, "implementation": {"build": ["python", "build.py", "implementation"], "run": ["python", "run.py", "implementation"]}, "imports": ["#include \"shop.h\"", "#include \"init_proof.h\""], "init": {"setup": "proof_setup()", "teardown": "proof_teardown()"}, "note": "Tentative: a real std::shared_ptr with a deleter of its own returned to Replay, which holds it to the end of the run."}
+{"fn": "Pool2::Pool2()", "ctor": {"set": "pool"}}
+{"obj": {"get": "pool"}, "fn": "Pool2::share(const std::string&) const", "pargs": ["held"], "result": {"set": "h"}, "note": "Replay holds the std::shared_ptr, and releases it, through ConnDeleter, at the end of the run"}
+{"obj": {"get": "h"}, "fn": "Conn::name() const", "result": "held"}
