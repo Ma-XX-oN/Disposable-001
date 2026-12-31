@@ -1,0 +1,8 @@
+{"surface": {"run": ["python", "-m", "replay", "--surface"]}, "implementation": {"run": ["python", "-m", "replay", "--implementation"]}, "imports": ["from worker import Calc, Tally, Worker", "from init_proof import setup, teardown"], "init": {"setup": "setup()", "teardown": "teardown()"}, "note": "Stage 3g: calls made on threads the code under test starts and waits for, matched and played back as on its own thread."}
+{"fn": "Calc.__init__", "ctor": {"set": "c"}}
+{"fn": "Worker.__init__", "pargs": [{"get": "c"}], "ctor": {"set": "w"}}
+{"fn": "Tally.__init__", "ctor": {"set": "t"}}
+{"obj": {"get": "w"}, "fn": "Worker.twice_on_thread", "pargs": [4], "result": 8, "note": "the call into Calc is made on a thread the Worker joins", "calls": [{"obj": {"get": "c"}, "fn": "Calc.twice", "pargs": [4], "result": 8}]}
+{"obj": {"get": "w"}, "fn": "Worker.twice_async", "pargs": [5], "result": 10, "note": "on a thread pool's thread, its future waited for", "calls": [{"obj": {"get": "c"}, "fn": "Calc.twice", "pargs": [5], "result": 10}]}
+{"obj": {"get": "w"}, "fn": "Worker.tell_on_thread", "pargs": [{"get": "t"}, 3], "note": "a callback the Worker is given, called on a thread it joins", "calls": [{"obj": {"get": "t"}, "fn": "Tally.heard", "pargs": [3]}]}
+{"obj": {"get": "t"}, "fn": "Tally.total", "result": 3}

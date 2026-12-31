@@ -1,4 +1,4 @@
-# Replay proof: the current design, stages 1, 2, 3a, 3b, 3c, 3d, 3e and 3f
+# Replay proof: the current design, stages 1, 2, 3a, 3b, 3c, 3d, 3e, 3f and 3g
 
 A throwaway experiment for RepoWorkflow's
 [REPLAY.md](https://github.com/Ma-XX-oN/RepoWorkflow/blob/fix-csv-ticket-state/REPLAY.md):
@@ -287,6 +287,24 @@ decision of 2026-12-29 on `teardown`:
   move of it (case 127); a by-value argument is a copy, so it still can't
   bind it, a FAIL `argument_mismatch` that says so (case 128).
 
+Stage 3g covers REPLAY.md's deterministic case of concurrent code: a Worker
+that calls its Calc, and a callback it's given, on threads it starts and
+waits for (cases 131 to 135):
+
+- a call made on a joined `std::thread` or `threading.Thread`, one on
+  `std::async`'s thread or a thread pool's, its result waited for, and a
+  callback called on a joined thread, each matched as on the code under
+  test's own thread (case 132), and played back there while `Calc` is a
+  skeleton (case 133);
+- the signal on a worker thread with no hook there, at the surface: a FAIL
+  `not_implemented` (case 134). C++ jumps back only to a mark of the
+  signal's own thread, and one with no mark reports the FAIL itself; before,
+  it jumped to the main thread's mark, and the program died of a stack
+  overflow. Python's exception hook for the run makes it the FAIL;
+- a failure on a worker thread (case 135): Python keeps the first failure,
+  and the call waiting for the thread stops once it returns; before, both
+  cases reported the `IndexError` the waiting call met instead.
+
 MinGW: every case builds and runs with MSYS2's MinGW-w64 GCC and Clang, in
 CI (a `windows-latest` job each) and locally. Put `C:\msys64\mingw64\bin`
 (GCC) or `C:\msys64\clang64\bin` (Clang) first on `PATH`, set
@@ -451,6 +469,11 @@ under test (`<lang>/src/`) with `<lang>/stages/<state>/` laid over it.
 | 128 | written | maker-first-copy | implementation | C++ only: FAIL `argument_mismatch`, interaction 2, call 2: a name's first use a by-value argument |
 | 129 | written | plan | implementation | C++ only, how `Token` comes by value faked to the opposite of what calibration measured: ERROR `platform_check_failed` before the first record, naming `Token` |
 | 130 | written | kinds-bad-use | surface | ERROR `invalid_recording`: a `compare` argument `{"use": "expect"}`, which is none of `actual`, `expected` and `value` |
+| 131 | written | worker | surface | PASS: calls on threads the Worker starts and waits for |
+| 132 | written | worker | implementation | PASS: the calls on the worker threads matched, three real |
+| 133 | calc-skeleton | worker | implementation | PASS: two calls played back on the worker threads, one real |
+| 134 | calc-skeleton | worker | surface | FAIL `not_implemented`, interaction 4: the signal on a worker thread with no hook there |
+| 135 | worker-wrong | worker | implementation | FAIL `argument_mismatch`, interaction 4, call 1: a wrong argument on the worker thread |
 
 ## Running the cases
 

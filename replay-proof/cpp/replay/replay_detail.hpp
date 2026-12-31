@@ -39,6 +39,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <tuple>
 #include <type_traits>
 #include <typeinfo>
@@ -844,6 +845,7 @@ View out_view(Held<P>& h) {
  */
 struct Env : SetjmpMark {
   unsigned gum_state = 0;
+  std::thread::id thread;  // the thread that marked it, the only one that can come back to it
 };
 
 /**

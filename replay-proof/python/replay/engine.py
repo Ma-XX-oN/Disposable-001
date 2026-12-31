@@ -29,6 +29,7 @@ import operator
 import os
 import re
 import sys
+import threading
 import types
 import typing
 
@@ -505,7 +506,17 @@ class Engine:
   # -- failures and results -----------------------------------------------------
 
   def fail(self, reason, message, call=None, expected=None, actual=None, frames=None, check=None):
-    """Record the first failure and unwind the code under test."""
+    """Record the failure, unless one came first, and unwind the code under test."""
+    self.record_failure(reason, message, call, expected, actual,
+                        frames if frames is not None else frame_list(sys._getframe(1)), check)
+    raise Stop()
+
+  def record_failure(self, reason, message, call, expected, actual, frames, check=None):
+    """Record a failure, unless one came first. On a thread the code under test started, a failure
+    unwinds only that thread (REPLAY.md "Behavioural boundaries"), and the call waiting for it may then
+    fail some other way, which mustn't replace it."""
+    if self.failure is not None:
+      return
     failure = {'reason': reason, 'message': message}
     if self.top is not None:
       failure['interaction'] = self.top + 1
@@ -519,9 +530,22 @@ class Engine:
       failure['expected'] = expected
     if actual is not None:
       failure['actual'] = actual
-    failure['stack'] = frames if frames is not None else frame_list(sys._getframe(1))
+    failure['stack'] = frames
     self.failure = failure
-    raise Stop()
+
+  def thread_exception(self, args):
+    """threading.excepthook while a run lasts: an exception that ends a thread the code under test started.
+    Stop ends it quietly, its failure recorded; the not-implemented signal there, with no wrapper to play
+    the call back, is the run's FAIL, as at the surface; anything else is Python's to report."""
+    if issubclass(args.exc_type, Stop):
+      return
+    if issubclass(args.exc_type, ReplayNotImplemented):
+      site = raise_site(args.exc_value)
+      fn = site.f_code.co_qualname
+      self.record_failure('not_implemented', f'{fn} is not implemented', None, None, {'fn': fn},
+                          frame_list(site))
+      return
+    self.python_thread_hook(args)
 
   def result(self):
     out = {'status': 'PASS' if self.failure is None else 'FAIL',
@@ -892,6 +916,8 @@ class Engine:
       raised = e
     finally:
       self.own = None
+    if self.failure is not None:
+      raise Stop()  # recorded on a thread the call started and waited for
     if self.cursor < len(self.expected):
       missing = self.expected[self.cursor]
       label = 'result' if self.cursor == self.result_call else self.cursor + 1
@@ -940,8 +966,12 @@ class Engine:
 
   def run(self):
     """Run every top-level record, stopping at the first failure."""
+    self.python_thread_hook = threading.excepthook
+    threading.excepthook = self.thread_exception
     try:
       for index, rec in enumerate(self.records):
         self.run_record(index, rec)
     except Stop:
       pass
+    finally:
+      threading.excepthook = self.python_thread_hook

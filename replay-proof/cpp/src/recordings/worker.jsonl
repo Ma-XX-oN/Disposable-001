@@ -1,0 +1,8 @@
+{"surface": {"build": ["python", "build.py", "surface"], "run": ["python", "run.py", "surface"]}, "implementation": {"build": ["python", "build.py", "implementation"], "run": ["python", "run.py", "implementation"]}, "imports": ["#include \"worker.h\"", "#include \"init_proof.h\""], "init": {"setup": "proof_setup()", "teardown": "proof_teardown()"}, "symbol-table": {"Calc": "Calc::Calc()", "Worker": "Worker::Worker(const Calc&)", "Tally": "Tally::Tally()", "twice": "Calc::twice(int) const", "heard": "Tally::heard(int)", "total": "Tally::total() const", "on_thread": "Worker::twice_on_thread(int) const", "async": "Worker::twice_async(int) const", "tell": "Worker::tell_on_thread(Tally&, int) const"}, "note": "Stage 3g: calls made on threads the code under test starts and waits for, matched and played back as on its own thread."}
+{"fn": "Calc", "ctor": {"set": "c"}}
+{"fn": "Worker", "pargs": [{"get": "c"}], "ctor": {"set": "w"}}
+{"fn": "Tally", "ctor": {"set": "t"}}
+{"obj": {"get": "w"}, "fn": "on_thread", "pargs": [4], "result": 8, "note": "the call into Calc is made on a std::thread the Worker joins", "calls": [{"obj": {"get": "c"}, "fn": "twice", "pargs": [4], "result": 8}]}
+{"obj": {"get": "w"}, "fn": "async", "pargs": [5], "result": 10, "note": "on std::async's thread, its future waited for", "calls": [{"obj": {"get": "c"}, "fn": "twice", "pargs": [5], "result": 10}]}
+{"obj": {"get": "w"}, "fn": "tell", "pargs": [{"get": "t"}, 3], "note": "a callback the Worker is given, called on a std::thread it joins", "calls": [{"obj": {"get": "t"}, "fn": "heard", "pargs": [3]}]}
+{"obj": {"get": "t"}, "fn": "total", "result": 3}

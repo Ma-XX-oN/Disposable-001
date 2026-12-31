@@ -50,7 +50,8 @@ else()
 endif()
 
 set(CODE fixed_array.cpp stack.cpp connection.cpp ticket.cpp pool.cpp client.cpp keeper.cpp meter.cpp gauge.cpp depot.cpp borrower.cpp
-         kinds.cpp recorder.cpp geo.cpp plan.cpp chooser.cpp shop.cpp shelf.cpp maker.cpp)
+         kinds.cpp recorder.cpp geo.cpp plan.cpp chooser.cpp shop.cpp shelf.cpp maker.cpp worker.cpp)
+find_package(Threads REQUIRED)  # Worker's std::thread and std::async
 
 # Proof only, to time the build: each code state as a shared library the
 # cases' programs link to, instead of object files linked into each. Built,
@@ -72,6 +73,7 @@ function(replay_flags target view)
 endfunction()
 
 function(replay_link target view)
+  target_link_libraries(${target} PRIVATE Threads::Threads)
   if(MSVC)
     target_link_options(${target} PRIVATE /DEBUG /INCREMENTAL:NO /OPT:NOREF /OPT:NOICF)
     target_link_libraries(${target} PRIVATE dbghelp)
@@ -151,6 +153,7 @@ function(state_code state)
   endif()
   target_include_directories(code_${state} PRIVATE ${REPLAY_HOME})
   target_compile_options(code_${state} PRIVATE ${NO_OPT})
+  target_link_libraries(code_${state} PRIVATE Threads::Threads)  # its compile flags, as -pthread; a shared one links it
 endfunction()
 
 # One case the graph builds: its runner, compiled with the header generated from

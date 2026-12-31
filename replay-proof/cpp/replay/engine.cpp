@@ -202,6 +202,24 @@ std::string run_teardown() {
   std::_Exit(1);
 }
 
+/**
+ * FAIL not_implemented, for the function that raised the signal at `where`:
+ * the return address of its call to replay_not_implemented(). That call is
+ * [[noreturn]], so the compiler can make it the function's last instruction,
+ * and its return address the next function's first byte; one byte back lies
+ * inside the call itself.
+ */
+[[noreturn]] void not_implemented_failure(void* where) {
+  void* site = static_cast<char*>(where) - 1;
+  std::string fn = function_at(site);
+  if (fn.empty()) fn = "?";
+  Json a = Json::object();
+  a.set("fn", fn);
+  Json frames = Json::array();
+  frames.push(frame_at(site));
+  fail("not_implemented", fn + " is not implemented", Json(), nullptr, &a, frames);
+}
+
 Json label(int index) {
   return index == st().result_call ? Json("result") : Json(index + 1);
 }
@@ -265,14 +283,7 @@ bool own_comparison(F&& compare) {
   pop_env();
   restore_gum(&env);
   s.in_init = previous;
-  void* site = static_cast<char*>(s.signal_where) - 1;  // inside the call to replay_not_implemented()
-  std::string fn = function_at(site);
-  if (fn.empty()) fn = "?";
-  Json a = Json::object();
-  a.set("fn", fn);
-  Json frames = Json::array();
-  frames.push(frame_at(site));
-  fail("not_implemented", fn + " is not implemented", Json(), nullptr, &a, frames);
+  not_implemented_failure(s.signal_where);
 }
 
 /** Whether the value at `path` equals the actual one at `addr`, by the generated code. */
@@ -574,16 +585,26 @@ void on_signal(void* where) {
     std::fputs("replay: the not-implemented signal reached no hook or harness\n", stderr);
     std::abort();
   }
-  // Back to the innermost mark, the way calibration chose for this view: the
-  // first it found to return there without running a destructor of a frame
-  // it leaves, such as a skeleton's by-value argument (REPLAY.md "C++ objects
-  // and constructors", the not-implemented signal). MSVC's longjmp unwinds,
-  // as Microsoft documents, and on arm64 it always calls RtlUnwind
+  // Back to this thread's newest mark. In concurrent code that waits for the
+  // threads it starts (REPLAY.md "Behavioural boundaries"), a thread's signal
+  // comes back on that thread, to a hook there. A thread with no mark of its
+  // own, one the code under test started, has nowhere to come back to: the
+  // signal reached it from no hook, as it would reach the harness from a
+  // skeleton at the surface, so it's the run's FAIL.
+  Env* mark = nullptr;
+  for (auto it = s.envs.rbegin(); it != s.envs.rend() && !mark; ++it)
+    if ((*it)->thread == std::this_thread::get_id()) mark = *it;
+  if (!mark) not_implemented_failure(where);
+  // Back to that mark, the way calibration chose for this view: the first it
+  // found to return there without running a destructor of a frame it leaves,
+  // such as a skeleton's by-value argument (REPLAY.md "C++ objects and
+  // constructors", the not-implemented signal). MSVC's longjmp unwinds, as
+  // Microsoft documents, and on arm64 it always calls RtlUnwind
   // (probes/msvc-arm64), so on Windows it's RtlRestoreContext.
 #if REPLAY_JUMP_RESTORE
-  jump_restore(*s.envs.back());
+  jump_restore(*mark);
 #else
-  jump_longjmp(*s.envs.back());
+  jump_longjmp(*mark);
 #endif
 }
 
@@ -648,18 +669,7 @@ void run_record(int index) {
     s.own_call = nullptr;
     pop_env();
     restore_gum(&env);
-    // The signal's address is the return address of the call to
-    // replay_not_implemented(). That call is [[noreturn]], so the compiler can
-    // make it the function's last instruction, and its return address the
-    // next function's first byte; one byte back lies inside the call itself.
-    void* site = static_cast<char*>(s.signal_where) - 1;
-    std::string fn = function_at(site);
-    if (fn.empty()) fn = "?";
-    Json a = Json::object();
-    a.set("fn", fn);
-    Json frames = Json::array();
-    frames.push(frame_at(site));
-    fail("not_implemented", fn + " is not implemented", Json(), nullptr, &a, frames);
+    not_implemented_failure(s.signal_where);
   }
   if (!err.empty()) fail_error("invalid_recording", rec["fn"].s + ": " + err);
   if (s.cursor < s.expected.size()) {
@@ -812,7 +822,10 @@ std::string describe(std::exception_ptr e) {
   }
 }
 
-void push_env(Env* e) { st().envs.push_back(e); }
+void push_env(Env* e) {
+  e->thread = std::this_thread::get_id();
+  st().envs.push_back(e);
+}
 void pop_env() { st().envs.pop_back(); }
 
 bool compare_failed(int index) {

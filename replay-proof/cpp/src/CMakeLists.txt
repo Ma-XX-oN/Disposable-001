@@ -21,7 +21,8 @@ foreach(config "" _DEBUG _RELEASE _RELWITHDEBINFO _MINSIZEREL)
 endforeach()
 
 set(CODE fixed_array.cpp stack.cpp connection.cpp ticket.cpp pool.cpp client.cpp keeper.cpp meter.cpp gauge.cpp depot.cpp borrower.cpp
-         kinds.cpp recorder.cpp geo.cpp plan.cpp chooser.cpp shop.cpp shelf.cpp maker.cpp)
+         kinds.cpp recorder.cpp geo.cpp plan.cpp chooser.cpp shop.cpp shelf.cpp maker.cpp worker.cpp)
+find_package(Threads REQUIRED)  # Worker's std::thread and std::async
 # Both views are built without optimisation or inlining: the implementation
 # view so that every call can be hooked, and both so that a skeleton's call
 # to replay_not_implemented() isn't a tail call, which would hide the
@@ -44,6 +45,7 @@ endif()
 # Production: the shipped program, optimised, with nothing from Replay.
 add_executable(production production_main.cpp ${CODE})
 target_include_directories(production PRIVATE ${REPLAY_HOME})
+target_link_libraries(production PRIVATE Threads::Threads)
 
 # What every runner of Replay's needs: a view's, and the self-check's.
 function(replay_runner target generated calibration)
@@ -51,6 +53,7 @@ function(replay_runner target generated calibration)
   target_compile_definitions(${target} PRIVATE "REPLAY_GENERATED=\"${generated}\""
                                                "REPLAY_CALIBRATION=\"${calibration}\"")
   target_compile_options(${target} PRIVATE ${NO_OPT})
+  target_link_libraries(${target} PRIVATE Threads::Threads)
   if(MSVC)
     target_compile_options(${target} PRIVATE /Zi)
     target_link_options(${target} PRIVATE /DEBUG /INCREMENTAL:NO /OPT:NOREF /OPT:NOICF)
@@ -69,6 +72,7 @@ foreach(view surface implementation)
   # The code under test on its own first, so that its own errors are INCOMPLETE.
   add_library(code_${view} OBJECT ${CODE})
   target_include_directories(code_${view} PRIVATE ${REPLAY_HOME})
+  target_link_libraries(code_${view} PRIVATE Threads::Threads)  # its compile flags, as -pthread
   target_compile_options(code_${view} PRIVATE ${NO_OPT})
 
   # Each of the recording's imports on its own too, written by build.py.
