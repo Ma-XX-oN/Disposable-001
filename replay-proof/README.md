@@ -67,7 +67,7 @@ Stage 3c covers a Recorder on Kinds, and changes how every recording works:
   a string view of a library's own, standard containers, braces versus
   parentheses, and an explicit constructor;
 - `compare`: a call whose result is checked in place of `==`, with the
-  placeholders `{"actual": true}`, `{"expected": true}` and `{"value": true}`:
+  placeholders `{"use": "actual"}`, `{"use": "expected"}` and `{"use": "value"}`:
   C strings by `std::strcmp` and characters with no NUL after them by
   `std::memcmp` (C++), numbers by `math.isclose` (Python); a bound with an
   operator, a range as a list of calls, an in/out parameter's value coming
@@ -450,6 +450,7 @@ under test (`<lang>/src/`) with `<lang>/stages/<state>/` laid over it.
 | 127 | written | maker-first-use | implementation | C++ only: PASS, a name bound at its first use: a reference, a pointer, the source of a copy |
 | 128 | written | maker-first-copy | implementation | C++ only: FAIL `argument_mismatch`, interaction 2, call 2: a name's first use a by-value argument |
 | 129 | written | plan | implementation | C++ only, how `Token` comes by value faked to the opposite of what calibration measured: ERROR `platform_check_failed` before the first record, naming `Token` |
+| 130 | written | kinds-bad-use | surface | ERROR `invalid_recording`: a `compare` argument `{"use": "expect"}`, which is none of `actual`, `expected` and `value` |
 
 ## Running the cases
 

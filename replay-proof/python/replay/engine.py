@@ -136,12 +136,13 @@ def is_symbol(form):
 
 
 def placeholder(form):
-  """'actual', 'expected' or 'value' for a placeholder such as {"actual": true}, else None."""
-  if isinstance(form, dict) and len(form) == 1:
-    key = next(iter(form))
-    if key in PLACEHOLDERS and form[key] is True:
-      return key
-  return None
+  """'actual', 'expected' or 'value' for a placeholder such as {"use": "actual"}, else None."""
+  if not (isinstance(form, dict) and 'use' in form):
+    return None
+  if len(form) != 1 or form['use'] not in PLACEHOLDERS:
+    raise RecordingError(f'{json.dumps(form)}: "use" stands for "actual", "expected" or "value", and nothing '
+                         'else')
+  return form['use']
 
 
 def dicts(value):
@@ -184,6 +185,11 @@ def check_forms(rec, number):
       if 'result' not in cmp:
         raise RecordingError(f'recording line {number}: compare {json.dumps(cmp)}: its "result" says '
                              'what the call must return')
+      for a in cmp.get('pargs', []):
+        try:
+          placeholder(a)  # a "use" standing for anything else is an ERROR before the run
+        except RecordingError as e:
+          raise RecordingError(f'recording line {number}: {e}') from None
       if isinstance(cmp['result'], dict) and any(k in cmp['result'] for k in FORM_KEYS):
         raise RecordingError(f'recording line {number}: compare {json.dumps(cmp)}: the proof handles a '
                              'value, or a compare of its own, as its result')
@@ -401,8 +407,8 @@ class Engine:
   def compare_matches(self, form, actual, key):
     """Whether every call in a form's `compare`, its placeholders filled in, returns what its `result` says.
 
-    `{"actual": true}` stands for the actual value, and `{"expected": true}` or
-    `{"value": true}` for the form's own value under that key. A comparator
+    `{"use": "actual"}` stands for the actual value, and `{"use": "expected"}` or
+    `{"use": "value"}` for the form's own value under that key. A comparator
     can't be played back, so one that raises the not-implemented signal is a
     FAIL, as at the surface; any other exception from it is an ERROR. In a
     list, the first call that fails is noted for the report.
@@ -417,7 +423,7 @@ class Engine:
           return actual
         if kind is not None:
           if kind not in form:
-            raise RecordingError(f'compare {cmp["fn"]}: {{"{kind}": true}} names a "{kind}" the form '
+            raise RecordingError(f'compare {cmp["fn"]}: {{"use": "{kind}"}} names a "{kind}" the form '
                                  'doesn\'t have')
           return self.build_value(form, kind)
         return self.value(a)

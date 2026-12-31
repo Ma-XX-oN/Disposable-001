@@ -24,8 +24,8 @@ The header holds, in order:
   T{...}, {"type": T, "pargs": [...]} as T(...) and {"symbol": name} as that
   name; and, where the value is checked, a function comparing it with
   operator==, or by the call, operator or list of calls its `compare` gives,
-  {"actual": true} standing for the actual value and {"expected": true} or
-  {"value": true} for the recorded one, with a second function checking that
+  {"use": "actual"} standing for the actual value and {"use": "expected"} or
+  {"use": "value"} for the recorded one, with a second function checking that
   the recorded value passes its own compare;
 - one replay::exception per exception, with code that throws it (where it can
   be played back) and catches that type;
@@ -358,12 +358,12 @@ def value_part(form):
 
 
 def placeholder(form):
-  """'actual', 'expected' or 'value' for a placeholder such as {"actual": true}, else None."""
-  if isinstance(form, dict) and len(form) == 1:
-    key = next(iter(form))
-    if key in PLACEHOLDERS and form[key] is True:
-      return key
-  return None
+  """'actual', 'expected' or 'value' for a placeholder such as {"use": "actual"}, else None."""
+  if not (isinstance(form, dict) and 'use' in form):
+    return None
+  if len(form) != 1 or form['use'] not in PLACEHOLDERS:
+    raise Invalid(f'{json.dumps(form)}: "use" stands for "actual", "expected" or "value", and nothing else')
+  return form['use']
 
 
 def compare_calls(form):
@@ -378,8 +378,8 @@ def compare_calls(form):
 def compare_check(form, actual, expected, t, depth):
   """A C++ condition: the calls in `form`'s compare, their placeholders filled in and their results checked.
 
-  `{"actual": true}` stands for `actual`, and `{"expected": true}` or
-  `{"value": true}` for the form's own value under that key: `expected`, the
+  `{"use": "actual"}` stands for `actual`, and `{"use": "expected"}` or
+  `{"use": "value"}` for the form's own value under that key: `expected`, the
   value compared, or the form's other value, made at type t. An operator is
   applied as the code would write it, `pargs[0]` on its left. In a list, the
   first call that fails is noted for the report.
@@ -402,7 +402,7 @@ def compare_check(form, actual, expected, t, depth):
         args.append(expected)
       elif kind:
         if kind not in form:
-          raise Invalid(f'compare {fn}: {{"{kind}": true}} names a "{kind}" the form doesn\'t have')
+          raise Invalid(f'compare {fn}: {{"use": "{kind}"}} names a "{kind}" the form doesn\'t have')
         other = {'type': form['type'], kind: form[kind]} if 'type' in form else form[kind]
         args.append(f'[]() -> {t} {{ return {render(other, t)}; }}()')
       else:

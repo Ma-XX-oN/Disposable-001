@@ -5,7 +5,7 @@
 {"obj": {"get": "k"}, "fn": "K.next", "pargs": [{"type": "char", "value": "a"}], "result": {"type": "char", "value": "b"}}
 {"obj": {"get": "k"}, "fn": "K.wide", "pargs": [{"type": "char32_t", "value": "é"}], "result": {"type": "char32_t", "value": "ê"}}
 {"obj": {"get": "k"}, "fn": "K.length", "pargs": ["hello"], "result": 5}
-{"obj": {"get": "k"}, "fn": "K.label", "result": {"expected": "kinds", "compare": {"fn": "std::strcmp", "pargs": [{"actual": true}, {"expected": true}], "result": 0}}}
+{"obj": {"get": "k"}, "fn": "K.label", "result": {"expected": "kinds", "compare": {"fn": "std::strcmp", "pargs": [{"use": "actual"}, {"use": "expected"}], "result": 0}}}
 {"obj": {"get": "k"}, "fn": "K.first", "pargs": ["two words"], "result": "two"}
 {"obj": {"get": "k"}, "fn": "K.tag", "pargs": ["started"], "result": "started"}
 {"obj": {"get": "k"}, "fn": "K.total", "pargs": [[1, 2, 3]], "result": 6}
@@ -27,16 +27,16 @@
 {"obj": {"get": "k"}, "fn": "K.lengthen", "pargs": [{"type": "Meters", "pargs": [1.5]}], "result": {"type": "Meters", "pargs": [3.0]}}
 {"obj": {"get": "k"}, "fn": "K.check", "pargs": [12], "exception": {"type": "Overflow", "value": [12]}, "note": "an exception that is not a std::exception"}
 {"obj": {"get": "k"}, "fn": "K.check", "pargs": [5], "result": 5}
-{"obj": {"get": "k"}, "fn": "K.small", "result": {"expected": 4, "compare": {"fn": "<", "pargs": [{"actual": true}, 5], "result": true}, "note": "a bound: the real 3 is checked by <, and playback returns 4"}}
-{"obj": {"get": "k"}, "fn": "K.small", "result": {"expected": 3, "compare": [{"fn": ">=", "pargs": [{"actual": true}, 1], "result": true}, {"fn": "<", "pargs": [{"actual": true}, 5], "result": true}], "note": "a range: both bounds checked"}}
-{"obj": {"get": "k"}, "fn": "K.grow", "pargs": [{"set": "v", "value": [1, 2], "expected": [1, 2, 3], "compare": {"fn": ">", "pargs": [{"actual": true}, {"value": true}], "result": true}, "note": "the value coming out is checked against the value going in, which is checked by equality"}]}
+{"obj": {"get": "k"}, "fn": "K.small", "result": {"expected": 4, "compare": {"fn": "<", "pargs": [{"use": "actual"}, 5], "result": true}, "note": "a bound: the real 3 is checked by <, and playback returns 4"}}
+{"obj": {"get": "k"}, "fn": "K.small", "result": {"expected": 3, "compare": [{"fn": ">=", "pargs": [{"use": "actual"}, 1], "result": true}, {"fn": "<", "pargs": [{"use": "actual"}, 5], "result": true}], "note": "a range: both bounds checked"}}
+{"obj": {"get": "k"}, "fn": "K.grow", "pargs": [{"set": "v", "value": [1, 2], "expected": [1, 2, 3], "compare": {"fn": ">", "pargs": [{"use": "actual"}, {"use": "value"}], "result": true}, "note": "the value coming out is checked against the value going in, which is checked by equality"}]}
 {"obj": {"get": "k"}, "fn": "K.check", "pargs": [5], "result": {"set": "five", "expected": 5}}
 {"obj": {"get": "k"}, "fn": "K.total", "pargs": [[{"get": "five"}, 1, 2]], "result": 8, "note": "a value's name inside a value Replay makes"}
 {"obj": {"get": "k"}, "fn": "K.triple", "pargs": [{"get": "five"}], "result": [{"get": "five"}, 5, 5], "note": "a value's name inside a value Replay checks"}
 {"obj": {"get": "k"}, "fn": "K.lengthen", "pargs": [{"type": "Meters", "value": 2.5}], "result": {"set": "m"}}
 {"obj": {"get": "k"}, "fn": "K.longest", "pargs": [[{"get": "m"}, {"type": "Meters", "value": 1.0}]], "result": {"type": "Meters", "value": 5.0}, "note": "an object's name inside a value"}
 {"obj": {"get": "k"}, "fn": "K.precise", "pargs": [1.0000000000000000001], "result": true, "note": "a long double, with digits a double can't hold"}
-{"obj": {"get": "k"}, "fn": "K.advance", "pargs": [{"set": "p", "value": {"value": "abc", "compare": {"fn": "std::strcmp", "pargs": [{"actual": true}, {"value": true}], "result": 0}}, "expected": "c", "compare": {"fn": "std::strcmp", "pargs": [{"actual": true}, {"expected": true}], "result": 0}, "note": "a C string in and out: the way in compared by its own strcmp, the way out by the form's"}]}
+{"obj": {"get": "k"}, "fn": "K.advance", "pargs": [{"set": "p", "value": {"value": "abc", "compare": {"fn": "std::strcmp", "pargs": [{"use": "actual"}, {"use": "value"}], "result": 0}}, "expected": "c", "compare": {"fn": "std::strcmp", "pargs": [{"use": "actual"}, {"use": "expected"}], "result": 0}, "note": "a C string in and out: the way in compared by its own strcmp, the way out by the form's"}]}
 {"obj": {"get": "k"}, "fn": "K.name_of", "pargs": ["ab"], "result": {"set": "nm", "type": "Named", "expected": "ab"}, "note": "a Named, which Replay keeps no copy of: the name stands for the recorded value"}
 {"obj": {"get": "k"}, "fn": "K.name_length", "pargs": [{"get": "nm"}], "result": 2, "note": "passed by name to a const reference: the recorded value itself, nothing copied"}
 {"obj": {"get": "k"}, "fn": "K.lengths", "pargs": [[{"get": "nm"}, {"type": "Named", "value": "xyz"}]], "result": 5, "note": "inside a value: copied into the braced list, as the program would copy it"}

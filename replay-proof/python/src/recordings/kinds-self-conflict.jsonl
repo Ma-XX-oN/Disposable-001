@@ -1,4 +1,4 @@
 {"surface": {"run": ["python", "-m", "replay", "--surface"]}, "implementation": {"run": ["python", "-m", "replay", "--implementation"]}, "imports": ["from kinds import Kinds", "from recorder import Recorder"]}
 {"fn": "Kinds.__init__", "ctor": {"set": "k"}}
 {"fn": "Recorder.__init__", "pargs": [{"get": "k"}], "ctor": {"set": "r"}}
-{"obj": {"get": "r"}, "fn": "Recorder.small", "result": {"obj": {"get": "k"}, "fn": "Kinds.small", "result": {"expected": 5, "compare": {"fn": "<", "pargs": [{"actual": true}, 5], "result": true}, "note": "played back, small would return 5, which fails its own bound"}}}
+{"obj": {"get": "r"}, "fn": "Recorder.small", "result": {"obj": {"get": "k"}, "fn": "Kinds.small", "result": {"expected": 5, "compare": {"fn": "<", "pargs": [{"use": "actual"}, 5], "result": true}, "note": "played back, small would return 5, which fails its own bound"}}}

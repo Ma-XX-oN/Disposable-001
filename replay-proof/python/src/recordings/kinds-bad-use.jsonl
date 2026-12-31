@@ -1,0 +1,3 @@
+{"surface": {"run": ["python", "-m", "replay", "--surface"]}, "implementation": {"run": ["python", "-m", "replay", "--implementation"]}, "imports": ["import kinds", "import math"]}
+{"fn": "kinds.Kinds.__init__", "ctor": {"set": "k"}}
+{"obj": {"get": "k"}, "fn": "kinds.Kinds.ratio", "result": {"expected": 0.3, "compare": {"fn": "math.isclose", "pargs": [{"use": "actual"}, {"use": "expect"}], "result": true}}, "note": "\"expect\" is none of the values a use stands for"}

@@ -106,4 +106,5 @@
 {"name": "111 a record's own checks, surface", "state": "written", "recording": "stack-check", "view": "surface", "expect": {"verified": 3, "checks_run": 4}, "markers": true}
 {"name": "112 a record's own checks, implementation: peek's calls into the Array not listed", "state": "written", "recording": "stack-check", "view": "implementation", "expect": {"verified": 6, "real_calls": 3, "played_back": 0, "checks_run": 4}, "markers": true}
 {"name": "113 a record's own check through a skeleton: skipped", "state": "array-skeleton", "recording": "stack-check", "view": "implementation", "expect": {"verified": 6, "real_calls": 1, "played_back": 2, "checks_run": 3, "checks_skipped": 1}, "markers": true}
+{"name": "130 a placeholder whose use is none of actual, expected and value", "state": "written", "recording": "kinds-bad-use", "view": "surface", "expect": {"status": "ERROR", "reason": "invalid_recording", "message": {"contains": "\"use\" stands for \"actual\", \"expected\" or \"value\""}}}
 {"name": "14 production, all written", "kind": "production"}
