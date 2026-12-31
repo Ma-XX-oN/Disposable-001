@@ -13,6 +13,13 @@ jobs:
       matrix:
         include:
           - {os: ubuntu-24.04, lang: python, cxx: ''}
+          # The Python cases on every Python from 3.11, the oldest the engine
+          # can run on (it uses code objects' co_qualname), to the newest
+          # setup-python has; the other Python jobs use 3.13.
+          - {os: ubuntu-24.04, lang: python, cxx: '', python: '3.11'}
+          - {os: ubuntu-24.04, lang: python, cxx: '', python: '3.12'}
+          - {os: ubuntu-24.04, lang: python, cxx: '', python: '3.14'}
+          - {os: ubuntu-24.04, lang: python, cxx: '', python: '3.15'}
           - {os: ubuntu-24.04, lang: cpp, cxx: g++}
           - {os: ubuntu-24.04, lang: cpp, cxx: clang++}
           # Python, then C++ with each compiler, in one job: GitHub cancels a
@@ -48,7 +55,8 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.13'
+          python-version: ${{ matrix.python || '3.13' }}
+          allow-prereleases: true  # a version with no release yet takes its newest prerelease
           architecture: ${{ matrix.arch }}  # empty: the runner's own
       - name: Ninja
         if: matrix.lang != 'mingw'  # MSYS2 has its own
@@ -126,7 +134,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: replay-proof-${{ matrix.lang }}-${{ matrix.os }}-${{ matrix.cxx || 'default' }}${{ matrix.harden && '-hardened' || '' }}
+          name: replay-proof-${{ matrix.lang }}-${{ matrix.os }}-${{ matrix.cxx || 'default' }}${{ matrix.harden && '-hardened' || '' }}${{ matrix.python && format('-py{0}', matrix.python) || '' }}
           # The results, and each toolchain's calibration: the facts it measured (stage 3f).
           path: |
             replay-proof/results-*.json
