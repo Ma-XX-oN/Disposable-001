@@ -34,8 +34,27 @@ struct Boxed {
   Wrapped w;
 };
 
+/** Two long longs, 16 bytes: Trio's base. */
+struct LongPair {
+  long long a, b;
+};
+
+/**
+ * A LongPair and a third long long, 24 bytes: an aggregate since C++17,
+ * which allows it a public base, and not by C++14's rules, which MSVC follows
+ * in returning a class. C++'s traits count it with plain aggregates.
+ */
+struct Trio : LongPair {
+  long long c;
+  /** @return a + b + c. */
+  long long total() const;
+};
+
 /** @return {a, b}. */
 IntPair pair_of(int a, int b);
+
+/** @return {{a, b}, c}. */
+Trio trio_of(long long a, long long b, long long c);
 
 /** @return Wrapped(v). */
 Wrapped wrap(int v);
@@ -69,4 +88,6 @@ class Maker {
   int copied() const;
   /** @return weigh_copy() of pair_of(3, 4): the pair's first use is a by-value argument, a copy. */
   int weighed_copy() const;
+  /** @return The total of trio_of(2, 3, 4), an aggregate with a base. */
+  long long trio() const;
 };

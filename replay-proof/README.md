@@ -314,6 +314,14 @@ the object, which `delete` frees, so code that relies on the real deleter
 gets another answer (case 138). A real one Replay receives is held, and its
 deleter runs, at the end of the run (case 140).
 
+A C++17 aggregate with a base (cases 141 and 142): `Trio`, a `LongPair` and a
+third `long long`, returned by value from a free function. C++'s traits count
+it with plain aggregates, but MSVC returns a class as C++14 counted
+aggregates, which had no bases: calibration's probe of the kind with a base
+gets a hidden pointer where the plain one doesn't, so with MSVC that kind is
+unsettled at 24 bytes and the Trio is bound at its first use; on Linux and
+MinGW through its pointer, and on macOS at first use too, as for doubles.
+
 MinGW: every case builds and runs with MSYS2's MinGW-w64 GCC and Clang, in
 CI (a `windows-latest` job each) and locally. Put `C:\msys64\mingw64\bin`
 (GCC) or `C:\msys64\clang64\bin` (Clang) first on `PATH`, set
@@ -488,6 +496,8 @@ under test (`<lang>/src/`) with `<lang>/stages/<state>/` laid over it.
 | 138 | shop-deps-skeleton | shop-shared-plain | implementation | C++ only: FAIL `result_mismatch`, interaction 3, "expected 105, got 5": no `from`, so Replay's own Conn, freed by `delete` |
 | 139 | written | shop-shared-plain | implementation | C++ only: PASS, the same recording with the call real |
 | 140 | written | shop-shared-held | implementation | C++ only: PASS, a real `std::shared_ptr` with its deleter held by Replay to the end of the run |
+| 141 | written | maker-base | implementation | C++ only: PASS, a C++17 aggregate with a base returned by value, bound through its pointer or at first use as calibration found |
+| 142 | maker-skeleton | maker-base | implementation | C++ only: PASS, the same played back, built as `Trio{{2, 3}, 4}` |
 
 ## Running the cases
 

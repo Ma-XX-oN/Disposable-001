@@ -8,7 +8,11 @@ Wrapped::Wrapped(const Wrapped& other) : v(other.v) {}
 
 int Wrapped::value() const { return v; }
 
+long long Trio::total() const { return a + b + c; }
+
 IntPair pair_of(int a, int b) { return IntPair{a, b}; }
+
+Trio trio_of(long long a, long long b, long long c) { return Trio{{a, b}, c}; }
 
 Wrapped wrap(int v) { return Wrapped(v); }
 
@@ -47,4 +51,9 @@ int Maker::copied() const {
 int Maker::weighed_copy() const {
   IntPair p = pair_of(3, 4);
   return weigh_copy(p);
+}
+
+long long Maker::trio() const {
+  Trio t = trio_of(2, 3, 4);
+  return t.total();
 }
