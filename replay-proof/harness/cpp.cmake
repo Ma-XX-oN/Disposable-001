@@ -52,6 +52,11 @@ endif()
 set(CODE fixed_array.cpp stack.cpp connection.cpp ticket.cpp pool.cpp client.cpp keeper.cpp meter.cpp gauge.cpp depot.cpp borrower.cpp
          kinds.cpp recorder.cpp geo.cpp plan.cpp chooser.cpp shop.cpp shelf.cpp maker.cpp)
 
+# Proof only, to time the build: each code state as a shared library the
+# cases' programs link to, instead of object files linked into each. Built,
+# not run: Replay looks the code's functions up in the executable only.
+option(REPLAY_PROOF_CODE_SHARED "Proof only: each code state as a shared library, to time the build" OFF)
+
 # Compiled as a view's runner: Replay's headers, the view's calibration, and in the implementation view frida-gum's.
 function(replay_flags target view)
   target_include_directories(${target} PRIVATE ${REPLAY_HOME} ${CAL_DIR})
@@ -138,7 +143,12 @@ function(state_code state)
     endforeach()
   endif()
   list(TRANSFORM CODE PREPEND ${dir}/ OUTPUT_VARIABLE files)
-  add_library(code_${state} OBJECT ${files})
+  if(REPLAY_PROOF_CODE_SHARED)
+    add_library(code_${state} SHARED ${files})
+    set_target_properties(code_${state} PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
+  else()
+    add_library(code_${state} OBJECT ${files})
+  endif()
   target_include_directories(code_${state} PRIVATE ${REPLAY_HOME})
   target_compile_options(code_${state} PRIVATE ${NO_OPT})
 endfunction()
@@ -174,8 +184,14 @@ function(replay_cpp_case id state rec view checks)
   add_library(imports_${id} OBJECT ${imports})
   target_include_directories(imports_${id} PRIVATE ${REPLAY_HOME} ${dir})
 
-  add_executable(${id} ${REPLAY_HOME}/runner.cpp ${gen}/replay_generated_${view}.h
-                 $<TARGET_OBJECTS:engine_${view}> $<TARGET_OBJECTS:code_${state}>)
+  if(REPLAY_PROOF_CODE_SHARED)
+    add_executable(${id} ${REPLAY_HOME}/runner.cpp ${gen}/replay_generated_${view}.h
+                   $<TARGET_OBJECTS:engine_${view}>)
+    target_link_libraries(${id} PRIVATE code_${state})
+  else()
+    add_executable(${id} ${REPLAY_HOME}/runner.cpp ${gen}/replay_generated_${view}.h
+                   $<TARGET_OBJECTS:engine_${view}> $<TARGET_OBJECTS:code_${state}>)
+  endif()
   replay_flags(${id} ${view})
   target_include_directories(${id} PRIVATE ${dir} ${gen})
   target_compile_definitions(${id} PRIVATE "REPLAY_GENERATED=\"replay_generated_${view}.h\"")
