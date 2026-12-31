@@ -12,9 +12,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {os: ubuntu-24.04, cxx: g++}
+          # Ubuntu and Windows were timed in run 52905707111; macOS again,
+          # after its first try failed with the error hidden.
           - {os: macos-15, cxx: clang++}
-          - {os: windows-latest, cxx: ''}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -35,3 +35,9 @@ jobs:
         run: |
           if [ -n "${{ matrix.cxx }}" ]; then export CXX=${{ matrix.cxx }}; fi
           bash replay-proof/probes/dll-time/time.sh
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: dll-time-logs-${{ matrix.os }}
+          path: build-*.log
+          retention-days: 7

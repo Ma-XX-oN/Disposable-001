@@ -22,7 +22,7 @@ for shared in OFF ON; do
         "-DPython3_EXECUTABLE=$py" "${compiler[@]}" "${opts[@]}" > "$dir-configure.log" 2>&1 ||
     { tail -40 "$dir-configure.log"; exit 1; }
   start=$(date +%s)
-  cmake --build "$dir" > "$dir-build.log" 2>&1 || { grep -m 20 -i "error\|FAILED" "$dir-build.log"; exit 1; }
+  cmake --build "$dir" > "$dir-build.log" 2>&1 || { grep -E -m 20 -i "error|FAILED" "$dir-build.log"; exit 1; }
   echo "== shared $shared, clean: wall $(( $(date +%s) - start )) s"
   "$py" replay-proof/probes/dll-time/ninja_times.py "$dir"
   lines=$(wc -l < "$dir/.ninja_log")
