@@ -19,7 +19,7 @@ for shared in OFF ON; do
   fi
   rm -rf replay-proof/cpp/replay/.calibration "$dir"
   cmake -S replay-proof -B "$dir" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DREPLAY_LANGS=cpp \
-        "-DPython3_EXECUTABLE=$py" "${compiler[@]}" "${opts[@]}" > "$dir-configure.log" 2>&1 ||
+        "-DPython3_EXECUTABLE=$py" ${compiler[@]+"${compiler[@]}"} "${opts[@]}" > "$dir-configure.log" 2>&1 ||
     { tail -40 "$dir-configure.log"; exit 1; }
   start=$(date +%s)
   cmake --build "$dir" > "$dir-build.log" 2>&1 || { grep -E -m 20 -i "error|FAILED" "$dir-build.log"; exit 1; }
