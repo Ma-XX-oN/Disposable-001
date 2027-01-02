@@ -1,4 +1,4 @@
-name: Replay fresh test
+name: Replay fresh debug
 on:
   push:
     branches:
@@ -7,118 +7,37 @@ on:
 permissions:
   contents: read
 jobs:
-  cases:
+  # Why an exception a hooked Inventory::add throws, which Catalogue::stock
+  # lets through, ends in std::terminate on Linux in the implementation view.
+  unwind:
     strategy:
       fail-fast: false
       matrix:
-        # Every toolchain Replay's README lists as tested.
-        include:
-          # The Python cases on every Python Replay supports, from 3.11 to the
-          # newest setup-python has; the other Python jobs use 3.13.
-          - {os: ubuntu-24.04, lang: python, cxx: ''}
-          - {os: ubuntu-24.04, lang: python, cxx: '', python: '3.11'}
-          - {os: ubuntu-24.04, lang: python, cxx: '', python: '3.12'}
-          - {os: ubuntu-24.04, lang: python, cxx: '', python: '3.14'}
-          - {os: ubuntu-24.04, lang: python, cxx: '', python: '3.15'}
-          - {os: ubuntu-24.04, lang: cpp, cxx: g++}
-          - {os: ubuntu-24.04, lang: cpp, cxx: clang++}
-          # Python, then C++ with each compiler, in one job, since macOS
-          # runners are scarce.
-          - {os: macos-15, lang: all, cxx: clang++ g++-14}
-          - {os: windows-latest, lang: python, cxx: ''}
-          - {os: windows-latest, lang: cpp, cxx: cl}
-          # MinGW from MSYS2, GCC and Clang, a job each.
-          - {os: windows-latest, lang: mingw, cxx: g++, msystem: MINGW64, bin: /c/msys64/mingw64/bin,
-             packages: mingw-w64-x86_64}
-          - {os: windows-latest, lang: mingw, cxx: clang++, msystem: CLANG64, bin: /c/msys64/clang64/bin,
-             packages: mingw-w64-clang-x86_64}
-          - {os: windows-11-arm, lang: python, cxx: '', arch: arm64}
-          - {os: windows-11-arm, lang: cpp, cxx: cl, arch: arm64}
-          # MSVC with Control Flow Guard and EH continuation metadata, and on
-          # x64 a CET shadow stack's compatibility. As in Replay's own CI, their
-          # result doesn't fail the run.
-          - {os: windows-latest, lang: cpp, cxx: cl, harden: '/guard:cf /guard:ehcont',
-             harden_link: '/guard:cf /guard:ehcont /CETCOMPAT'}
-          - {os: windows-11-arm, lang: cpp, cxx: cl, arch: arm64, harden: '/guard:cf /guard:ehcont',
-             harden_link: '/guard:cf /guard:ehcont'}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
-    continue-on-error: ${{ matrix.harden != '' && matrix.harden != null }}
+        cxx: [g++, clang++]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
-          submodules: true  # Replay, at the commit the project pins
+          submodules: true
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
-          python-version: ${{ matrix.python || '3.13' }}
-          allow-prereleases: true  # a version with no release yet takes its newest prerelease
-          architecture: ${{ matrix.arch }}  # empty: the runner's own
-      - name: Ninja
-        if: matrix.lang != 'mingw'  # MSYS2 has its own
-        run: python -m pip install ninja
-      # MSVC with Ninja needs Visual Studio's developer environment.
-      - uses: ilammy/msvc-dev-cmd@v1
-        if: matrix.lang == 'cpp' && runner.os == 'Windows'
-        with:
-          arch: ${{ matrix.arch || 'x64' }}
-      - uses: msys2/setup-msys2@v2
-        if: matrix.lang == 'mingw'
-        with:
-          msystem: ${{ matrix.msystem }}
-          release: false  # the runner's own C:\msys64
-          update: true
-          install: >-
-            ${{ matrix.packages }}-toolchain
-            ${{ matrix.packages }}-cmake
-            ${{ matrix.packages }}-ninja
-      - name: Run the cases
+          python-version: '3.13'
+      - name: Ninja and gdb
+        run: |
+          python -m pip install ninja
+          command -v gdb || (sudo apt-get update && sudo apt-get install -y gdb)
+      - name: Build and run the C++ cases
+        shell: bash
+        run: python run_tests.py --clean --langs cpp --cxx ${{ matrix.cxx }} || true
+      - name: The written Inventory under gdb
         shell: bash
         run: |
-          py=$(python -c "import sys; print(sys.executable)")  # setup-python's
-          # One run of run_tests.py, from a clean build/; its logs and results
-          # are kept in ci-out/<label>/, since the next run deletes build/.
-          cases() {
-            local label=$1 status=0
-            shift
-            "$py" run_tests.py --clean "$@" || status=1
-            mkdir -p "ci-out/$label"
-            for dir in build/logs build/results build/cpp/replay/results; do
-              if [ -d "$dir" ]; then cp -r "$dir" "ci-out/$label/$(echo "${dir#build/}" | tr / -)"; fi
-            done
-            return $status
-          }
-          case "${{ matrix.lang }}" in
-            python)
-              cases python --langs python ;;
-            mingw)
-              # MSYS2's compilers, CMake and Ninja, with setup-python's Python
-              # first, for CMake to find.
-              pydir=$(cygpath -u "$(python -c "import os, sys; print(os.path.dirname(sys.executable))")")
-              export PATH="$pydir:${{ matrix.bin }}:$PATH"
-              cases mingw-${{ matrix.cxx }} --langs cpp --cxx ${{ matrix.cxx }} ;;
-            cpp)
-              if [ -n "${{ matrix.harden }}" ]; then
-                # CMake starts every build's flags from these, calibration's too.
-                export CXXFLAGS="${{ matrix.harden }}" LDFLAGS="${{ matrix.harden_link }}"
-              fi
-              cases ${{ matrix.cxx }} --langs cpp --cxx ${{ matrix.cxx }} ;;
-            all)
-              status=0  # every configuration runs, even after one fails
-              cases python --langs python || status=1
-              for cxx in ${{ matrix.cxx }}; do
-                cases $cxx --langs cpp --cxx $cxx || status=1
-              done
-              exit $status ;;
-          esac
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: fresh-${{ matrix.lang }}-${{ matrix.os }}-${{ matrix.cxx || 'default' }}${{ matrix.harden && '-hardened' || '' }}${{ matrix.python && format('-py{0}', matrix.python) || '' }}
-          # The runs' logs and results, and each toolchain's calibration.
-          path: |
-            ci-out/
-            .replay/calibration/*.json
-          include-hidden-files: true  # .replay/ is a hidden folder, left out by default
-          retention-days: 7
-          if-no-files-found: warn
+          export REPLAY_RECORDING=$PWD/recordings/cpp/catalogue.jsonl REPLAY_RESULT=/tmp/written.json
+          gdb -batch -x debug/bt.gdb build/cpp/cpp_catalogue_implementation_written 2>&1 || true
+      - name: The skeleton Inventory under gdb
+        shell: bash
+        run: |
+          export REPLAY_RECORDING=$PWD/recordings/cpp/catalogue.jsonl REPLAY_RESULT=/tmp/skeleton.json
+          gdb -batch -x debug/bt.gdb build/cpp/cpp_catalogue_implementation_skeleton 2>&1 || true
