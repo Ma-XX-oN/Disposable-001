@@ -1,0 +1,3 @@
+[submodule "external/replay"]
+	path = external/replay
+	url = https://github.com/Ma-XX-oN/Replay.git
