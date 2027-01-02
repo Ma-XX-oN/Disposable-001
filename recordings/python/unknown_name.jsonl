@@ -1,0 +1,3 @@
+{"note": "unknown_name.jsonl (Python): names Catalogue.borrow, which the code doesn't have.", "surface": {"run": ["python", "-m", "replay", "--surface"]}, "imports": ["from catalogue import Catalogue"]}
+{"fn": "Catalogue.__init__", "ctor": {"set": "c"}}
+{"obj": {"get": "c"}, "fn": "Catalogue.borrow", "pargs": ["Dune"], "result": 1}

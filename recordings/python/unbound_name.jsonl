@@ -1,0 +1,3 @@
+{"note": "unbound_name.jsonl (Python): refers to the name shelf, which nothing binds, so the recording is invalid.", "surface": {"run": ["python", "-m", "replay", "--surface"]}, "imports": ["from catalogue import Catalogue"]}
+{"fn": "Catalogue.__init__", "ctor": {"set": "c"}}
+{"obj": {"get": "shelf"}, "fn": "Catalogue.on_shelf", "pargs": ["Dune"], "result": 0}

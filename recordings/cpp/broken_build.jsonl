@@ -1,0 +1,4 @@
+{"note": "broken_build.jsonl (C++): a short contract of the Catalogue, built against a code state that doesn't compile.", "surface": {"build": ["python", "external/replay/cpp/tools/replay_build.py", "build/cpp", "helper_broken_surface"], "run": ["./build/cpp/helper_broken_surface"]}, "imports": ["#include \"catalogue.h\""]}
+{"fn": "Catalogue::Catalogue()", "ctor": {"set": "c"}}
+{"obj": {"get": "c"}, "fn": "Catalogue::stock(const std::string&, int)", "pargs": ["Dune", 2]}
+{"obj": {"get": "c"}, "fn": "Catalogue::on_shelf(const std::string&) const", "pargs": ["Dune"], "result": 2}

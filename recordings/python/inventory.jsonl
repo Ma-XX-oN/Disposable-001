@@ -1,0 +1,12 @@
+{"note": "inventory.jsonl (Python): the Inventory's own contract. It calls nothing below it, so it has no calls and no implementation view.", "surface": {"run": ["python", "-m", "replay", "--surface"]}, "imports": ["from inventory import Inventory, BadCount"]}
+{"note": "inv = Inventory()", "fn": "Inventory.__init__", "ctor": {"set": "inv"}}
+{"obj": {"get": "inv"}, "fn": "Inventory.add", "pargs": ["Dune", 2]}
+{"obj": {"get": "inv"}, "fn": "Inventory.available", "pargs": ["Dune"], "result": 2}
+{"obj": {"get": "inv"}, "fn": "Inventory.take", "pargs": ["Dune"], "result": true}
+{"obj": {"get": "inv"}, "fn": "Inventory.available", "pargs": ["Dune"], "result": 1}
+{"obj": {"get": "inv"}, "fn": "Inventory.take", "pargs": ["Emma"], "result": false}
+{"obj": {"get": "inv"}, "fn": "Inventory.add", "pargs": ["Emma", 0], "exception": "BadCount", "msg": "bad count 0"}
+{"obj": {"get": "inv"}, "fn": "Inventory.put_back", "pargs": ["Dune"]}
+{"obj": {"get": "inv"}, "fn": "Inventory.available", "pargs": ["Dune"], "result": 2}
+{"obj": {"get": "inv"}, "fn": "Inventory.remove", "pargs": ["Dune"]}
+{"obj": {"get": "inv"}, "fn": "Inventory.available", "pargs": ["Dune"], "result": 0}

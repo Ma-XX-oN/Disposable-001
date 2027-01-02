@@ -1,0 +1,58 @@
+# CMakeLists.txt: replay-fresh's C++ code states, and the Replay recordings cases.json pairs with them.
+cmake_minimum_required(VERSION 3.21)
+project(replay_fresh LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+include(external/replay/cpp/cmake/Replay.cmake)
+enable_testing()
+
+# fresh_code_target(<target> <item>): adds the static library of one code state, <item> being
+# <component>/<state>, built from cpp/src/<component>/<state>.cpp; a Catalogue also gets the
+# Loan and NotAvailable every Catalogue state shares.
+function(fresh_code_target target item)
+  if(TARGET ${target})
+    return()
+  endif()
+  string(REPLACE "/" ";" parts "${item}")
+  list(GET parts 0 component)
+  set(sources cpp/src/${item}.cpp)
+  if(component STREQUAL "catalogue")
+    list(APPEND sources cpp/src/lending.cpp)
+  endif()
+  # Built only as a recording's code, so the state that doesn't compile can't stop the build.
+  add_library(${target} STATIC EXCLUDE_FROM_ALL ${sources})
+  target_include_directories(${target} PUBLIC cpp/include)
+  target_link_libraries(${target} PUBLIC Replay::signal)
+endfunction()
+
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/cases.json" cases_json)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS cases.json)
+string(JSON case_count LENGTH "${cases_json}" cases)
+math(EXPR case_last "${case_count} - 1")
+foreach(i RANGE ${case_last})
+  string(JSON lang GET "${cases_json}" cases ${i} lang)
+  if(NOT lang STREQUAL "cpp")
+    continue()
+  endif()
+  string(JSON name GET "${cases_json}" cases ${i} name)
+  string(JSON runner GET "${cases_json}" cases ${i} runner)
+  string(JSON recording GET "${cases_json}" cases ${i} recording)
+  string(JSON view GET "${cases_json}" cases ${i} view)
+  string(JSON code_count LENGTH "${cases_json}" cases ${i} code)
+  math(EXPR code_last "${code_count} - 1")
+  set(code_targets "")
+  foreach(j RANGE ${code_last})
+    string(JSON item GET "${cases_json}" cases ${i} code ${j})
+    string(REPLACE "/" "_" target "${item}")
+    fresh_code_target(${target} ${item})
+    list(APPEND code_targets ${target})
+  endforeach()
+  replay_add_recording(${recording} VIEW ${view} CODE ${code_targets} NAME ${name})
+  if(runner STREQUAL "helper")
+    # Built by Replay's build helper alone, so a recording that can't build doesn't stop the rest.
+    set_target_properties(${name} PROPERTIES EXCLUDE_FROM_ALL ON)
+  endif()
+endforeach()

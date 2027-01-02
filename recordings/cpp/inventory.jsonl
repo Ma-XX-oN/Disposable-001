@@ -1,0 +1,12 @@
+{"note": "inventory.jsonl (C++): the Inventory's own contract. It calls nothing below it, so it has no calls and no implementation view.", "surface": {"build": ["python", "external/replay/cpp/tools/replay_build.py", "build/cpp", "cpp_inventory_surface_written"], "run": ["./build/cpp/cpp_inventory_surface_written"]}, "imports": ["#include \"inventory.h\""]}
+{"note": "Inventory inv;", "fn": "Inventory::Inventory()", "ctor": {"set": "inv"}}
+{"obj": {"get": "inv"}, "fn": "Inventory::add(const std::string&, int)", "pargs": ["Dune", 2]}
+{"obj": {"get": "inv"}, "fn": "Inventory::available(const std::string&) const", "pargs": ["Dune"], "result": 2}
+{"obj": {"get": "inv"}, "fn": "Inventory::take(const std::string&)", "pargs": ["Dune"], "result": true}
+{"obj": {"get": "inv"}, "fn": "Inventory::available(const std::string&) const", "pargs": ["Dune"], "result": 1}
+{"obj": {"get": "inv"}, "fn": "Inventory::take(const std::string&)", "pargs": ["Emma"], "result": false}
+{"obj": {"get": "inv"}, "fn": "Inventory::add(const std::string&, int)", "pargs": ["Emma", 0], "exception": "BadCount", "msg": "bad count 0"}
+{"obj": {"get": "inv"}, "fn": "Inventory::put_back(const std::string&)", "pargs": ["Dune"]}
+{"obj": {"get": "inv"}, "fn": "Inventory::available(const std::string&) const", "pargs": ["Dune"], "result": 2}
+{"obj": {"get": "inv"}, "fn": "Inventory::remove(const std::string&)", "pargs": ["Dune"]}
+{"obj": {"get": "inv"}, "fn": "Inventory::available(const std::string&) const", "pargs": ["Dune"], "result": 0}

@@ -1,0 +1,33 @@
+"""The Catalogue with a missing call: lend() never takes the copy."""
+from inventory import Inventory
+from loan import Loan
+
+
+class Catalogue:
+  """A library catalogue, lending the books its Inventory holds."""
+
+  def __init__(self):
+    """A catalogue with an empty inventory."""
+    self.inventory = Inventory()
+
+  def stock(self, title, copies):
+    """Stock copies of a title; the Inventory's BadCount unless copies is positive."""
+    self.inventory.add(title, copies)
+
+  def lend(self, title, reader) -> Loan:
+    """WRONG: lends without taking a copy off the shelf."""
+    return Loan(title, reader)
+
+  def on_shelf(self, title) -> int:
+    """Return the copies of a title on the shelf."""
+    return self.inventory.available(title)
+
+  def give_back(self, loan):
+    """Take a lent copy back."""
+    self.inventory.put_back(loan.title())
+
+  def withdraw(self, title) -> int:
+    """Withdraw a title from the catalogue; return how many copies were on the shelf."""
+    copies = self.inventory.available(title)
+    self.inventory.remove(title)
+    return copies

@@ -1,0 +1,3 @@
+# .gitignore: build output stays out of Git (Replay's .replay/ has a .gitignore of its own).
+/build/
+/ci-out/

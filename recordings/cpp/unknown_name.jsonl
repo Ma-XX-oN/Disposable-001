@@ -1,0 +1,3 @@
+{"note": "unknown_name.jsonl (C++): names Catalogue::borrow, which the code doesn't have, so the header generated from it can't compile.", "surface": {"build": ["python", "external/replay/cpp/tools/replay_build.py", "build/cpp", "helper_unknown_name_surface"], "run": ["./build/cpp/helper_unknown_name_surface"]}, "imports": ["#include \"catalogue.h\""]}
+{"fn": "Catalogue::Catalogue()", "ctor": {"set": "c"}}
+{"obj": {"get": "c"}, "fn": "Catalogue::borrow(const std::string&)", "pargs": ["Dune"], "result": 1}

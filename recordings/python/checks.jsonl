@@ -1,0 +1,5 @@
+{"note": "checks.jsonl (Python): a record-level check, a query the controller runs the recording again without, to find a check that changes what the code sees.", "surface": {"run": ["python", "-m", "replay", "--surface"]}, "implementation": {"run": ["python", "-m", "replay", "--implementation"]}, "imports": ["from catalogue import Catalogue", "from inventory import Inventory"]}
+{"fn": "Catalogue.__init__", "ctor": {"set": "c"}, "calls": [{"fn": "Inventory.__init__", "ctor": {"set": "c.inventory"}}]}
+{"obj": {"get": "c"}, "fn": "Catalogue.stock", "pargs": ["Dune", 2], "calls": [{"obj": {"get": "c.inventory"}, "fn": "Inventory.add", "pargs": ["Dune", 2]}], "check": [{"obj": {"get": "c"}, "fn": "Catalogue.on_shelf", "pargs": ["Dune"], "result": 2}]}
+{"obj": {"get": "c"}, "fn": "Catalogue.lend", "pargs": ["Dune", "ann"], "calls": [{"obj": {"get": "c.inventory"}, "fn": "Inventory.take", "pargs": ["Dune"], "result": true}], "result": {"set": "loan"}}
+{"obj": {"get": "c"}, "fn": "Catalogue.on_shelf", "pargs": ["Dune"], "result": {"obj": {"get": "c.inventory"}, "fn": "Inventory.available", "pargs": ["Dune"], "result": 1}}
